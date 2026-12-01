@@ -111,3 +111,39 @@ jobs:
                   data=json.dumps(payload).encode()), timeout=180) as r:
               print("apk published", r.status)
           PY
+
+      - name: Publish build log to temp ref
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, urllib.request
+          token = os.environ['GH_TOKEN']
+          repo = os.environ['GITHUB_REPOSITORY']
+          sha = os.environ['GITHUB_SHA']
+          hdr = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                 "Content-Type": "application/json", "User-Agent": "ci"}
+          api = f"https://api.github.com/repos/{repo}"
+          log = "build-output.log"
+          if not os.path.exists(log):
+              print("no log"); raise SystemExit(0)
+          try:
+              urllib.request.urlopen(urllib.request.Request(
+                  f"{api}/git/refs", method="POST", headers=hdr,
+                  data=json.dumps({"ref":"refs/heads/apk-temp","sha":sha}).encode()), timeout=30)
+          except Exception as e:
+              print("ref exists:", e)
+          url = f"{api}/contents/build-output.log"
+          existing = None
+          try:
+              with urllib.request.urlopen(urllib.request.Request(url+"?ref=apk-temp",headers=hdr),timeout=30) as r:
+                  existing = json.load(r).get("sha")
+          except Exception: pass
+          payload = {"message":"ci: temp log","branch":"apk-temp",
+                     "content":base64.b64encode(open(log,'rb').read()).decode()}
+          if existing: payload["sha"] = existing
+          with urllib.request.urlopen(urllib.request.Request(url, method="PUT", headers=hdr,
+                  data=json.dumps(payload).encode()), timeout=180) as r:
+              print("log published", r.status)
+          PY
