@@ -46,7 +46,7 @@ NovaBeat 是一款完全使用 Kotlin 与 Jetpack Compose 编写的 Android 原�
 
 | 资源 | 位置 |
 | --- | --- |
-| 版本固化 | [`v26.4.0`](https://github.com/Moirania/NovaBeat/tree/v26.4.0)、[`v26.3.0`](https://github.com/Moirania/NovaBeat/tree/v26.3.0) |
+| 版本固化 | [`v26.6.0`](https://github.com/Moirania/NovaBeat/tree/v26.6.0)、[`v26.4.0`](https://github.com/Moirania/NovaBeat/tree/v26.4.0)、[`v26.3.0`](https://github.com/Moirania/NovaBeat/tree/v26.3.0) |
 | 设计与修复记录 | [`docs/`](docs/) |
 | 构建配置 | [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) |
 
