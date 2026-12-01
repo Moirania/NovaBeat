@@ -56,7 +56,13 @@ jobs:
         if: always()
         run: |
           echo "=== errors ==="
-          grep -E '^(e: |FAILURE:|What went wrong|Caused by:|Execution failed|error:|> Task .*FAILED)' build-output.log | head -80 || true
+          grep -E '^(e: |FAILURE:|What went wrong|Caused by:|Execution failed|error:|> Task .*FAILED|\* What went wrong)' build-output.log | head -80 > ci-errors.txt || true
+          cat ci-errors.txt
+          while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            line="${line//%/%25}"
+            printf '::error::%s\n' "$line"
+          done < ci-errors.txt
           echo "=== tail ==="
           tail -30 build-output.log || true
 
