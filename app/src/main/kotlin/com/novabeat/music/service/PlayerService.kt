@@ -20,6 +20,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -131,6 +132,13 @@ class PlayerService : Service() {
             // 导致部分 B站音频 403（ERROR_CODE_IO_BAD_HTTP_STATUS）。这里按 host 精确补全，
             // 并在每次请求时重新读取凭据，保证「保存 Cookie」后立即生效。
             val headerAwareFactory = ResolvingDataSource.Factory(httpFactory) { dataSpec: DataSpec ->
+                val scheme = dataSpec.uri.scheme?.lowercase().orEmpty()
+                // content:// / file:// 是本地音乐，必须由 ContentDataSource 读取。
+                // 之前这里只有 HTTP DataSource，本地文件 URI 被当成网络请求直接失败，
+                // 表现为「本地音乐全都播放不了」。
+                if (scheme != "http" && scheme != "https") {
+                    return@Factory dataSpec
+                }
                 val host = dataSpec.uri.host.orEmpty().lowercase()
                 val isBili = listOf(
                     "bili", "hdslb", "akamaized", "upos", "mcdn", "szbdyd", "mirrorali", "mirror"
@@ -157,8 +165,11 @@ class PlayerService : Service() {
                 dataSpec.buildUpon().setHttpRequestHeaders(headers).build()
             }
 
+            // DefaultDataSource 按 scheme 自动分派：content/file 走本地，http(s) 走上面的 header 工厂
+            val compositeFactory = DefaultDataSource.Factory(this, headerAwareFactory)
+
             exoPlayer = ExoPlayer.Builder(this)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(headerAwareFactory))
+                .setMediaSourceFactory(DefaultMediaSourceFactory(compositeFactory))
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA)

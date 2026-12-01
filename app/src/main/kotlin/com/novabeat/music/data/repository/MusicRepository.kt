@@ -167,18 +167,27 @@ class MusicRepository(private val context: Context) {
         }.getOrDefault(songs)
     }
 
-    /** 播放时再补一次封面：官方 detail → weapi → 备用音源 */
+    /**
+     * 播放时再补一次封面。
+     * 链路：已有 URL → 官方 detail / weapi → 按歌名在网易云官方搜索 → 备用音源 cover。
+     * 上一版在 detail 被风控后只能落到备用音源，网易云结果经常全空，这里补上第三条通道。
+     */
     suspend fun enrichCover(
         song: Song,
         neteaseCookie: String = "",
         backupBase: String = BackupMusicApiService.DEFAULT_BASE
     ): String {
         if (song.coverUrl.isNotBlank()) return song.coverUrl
+        val api = if (neteaseCookie.isNotBlank()) netease.withCookie(neteaseCookie) else netease
         if (song.source == "netease" || song.source.isEmpty()) {
-            val api = if (neteaseCookie.isNotBlank()) netease.withCookie(neteaseCookie) else netease
             val pic = runCatching { api.enrichCovers(listOf(song.id))[song.id] }.getOrNull()
             if (!pic.isNullOrBlank()) return pic
         }
+        // 按歌名匹配，搜索接口通常直接给 picUrl，不受 detail 风控影响
+        val (_, byKeyword) = runCatching {
+            api.searchBestMatch(song.title, song.artist)
+        }.getOrDefault("" to "")
+        if (byKeyword.isNotBlank()) return byKeyword
         return runCatching {
             val (_, cover) = backup(backupBase).fallback(song.title, BackupMusicApiService.Platform.QQ)
             cover
@@ -261,6 +270,50 @@ class MusicRepository(private val context: Context) {
     suspend fun fetchLyric(songId: String, cookie: String = ""): LyricResult {
         val s = if (cookie.isNotBlank()) netease.withCookie(cookie) else netease
         return s.getLyric(songId)
+    }
+
+    /**
+     * 备用音源 / B站 / 本地歌曲没有歌词接口，按「歌名 + 歌手」在网易云官方搜索里
+     * 找同名曲目，再取它的官方歌词。匹配不到时返回空结果，由界面提示「暂无歌词」。
+     */
+    suspend fun fetchLyricByTitle(
+        title: String,
+        artist: String = "",
+        cookie: String = ""
+    ): LyricResult {
+        val s = if (cookie.isNotBlank()) netease.withCookie(cookie) else netease
+        val (id, _) = runCatching { s.searchBestMatch(title, artist) }.getOrDefault("" to "")
+        if (id.isBlank()) return LyricResult()
+        return runCatching { s.getLyric(id) }.getOrDefault(LyricResult())
+    }
+
+    /**
+     * 统一歌词入口，按来源分流：
+     * - 网易云：直接用歌曲 ID 取官方歌词
+     * - 备用音源：先读服务方可能返回的 lrc，没有再按歌名匹配网易云官方歌词
+     * - B站 / 本地：按歌名匹配网易云官方歌词
+     */
+    suspend fun fetchLyricForSong(
+        song: Song,
+        cookie: String = "",
+        backupBase: String = BackupMusicApiService.DEFAULT_BASE
+    ): LyricResult {
+        val s = if (cookie.isNotBlank()) netease.withCookie(cookie) else netease
+        return when (song.source) {
+            "netease" -> runCatching { s.getLyric(song.id) }.getOrDefault(LyricResult())
+            "backup" -> {
+                val (platform, keyword, index) = parseBackupId(song.id)
+                val raw = runCatching {
+                    backup(backupBase).fetchLrc(keyword, index, platform)
+                }.getOrDefault("")
+                if (raw.isNotBlank()) {
+                    LyricResult(rawLrc = raw, lines = s.parseLrc(raw))
+                } else {
+                    fetchLyricByTitle(song.title, song.artist, cookie)
+                }
+            }
+            else -> fetchLyricByTitle(song.title, song.artist, cookie)
+        }
     }
 
     fun getRandomShareText(): String = netease.getRandomText()

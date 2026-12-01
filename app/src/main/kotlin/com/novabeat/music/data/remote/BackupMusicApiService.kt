@@ -55,7 +55,8 @@ class BackupMusicApiService(private val baseUrl: String = DEFAULT_BASE) {
         val platform: String,
         val title: String,
         val artist: String,
-        val coverUrl: String
+        val coverUrl: String,
+        val lrc: String = ""
     ) {
         fun toSong(): Song = Song(
             id = "backup_${platform}_${keyword}_$index",
@@ -151,7 +152,8 @@ class BackupMusicApiService(private val baseUrl: String = DEFAULT_BASE) {
                             platform = platform.key,
                             title = title,
                             artist = firstString(o, "singer", "artist", "author", "artists").ifBlank { "未知歌手" },
-                            coverUrl = firstString(o, "cover", "pic", "img", "picUrl", "coverUrl")
+                            coverUrl = firstString(o, "cover", "pic", "img", "picUrl", "coverUrl"),
+                            lrc = firstString(o, "lrc", "lyric", "lyrics", "lrcText")
                         )
                     )
                 }
@@ -178,6 +180,26 @@ class BackupMusicApiService(private val baseUrl: String = DEFAULT_BASE) {
                 val cover = normalize(firstString(d, "cover", "pic", "img", "picUrl"))
                 if (!music.startsWith("http")) "" to "" else music to cover
             }.onFailure { Log.w(TAG, "备用音源取链接失败: ${it.message}") }.getOrDefault("" to "")
+        }
+
+    /**
+     * 取备用音源自带的 LRC 文本。
+     * 你提供的 diang 协议样例里没有歌词字段，但服务方升级后可能在 `&n=` 响应里带
+     * `lrc` / `lyric`；这里宽松兼容，取不到就返回空串，由上层按歌名匹配网易云官方歌词。
+     */
+    suspend fun fetchLrc(keyword: String, index: Int, platform: String): String =
+        withContext(Dispatchers.IO) {
+            val clean = keyword.replace(Regex("[\\n\\r\\t]"), " ").replace(Regex("\\s+"), " ").trim()
+            val enc = URLEncoder.encode(clean, "UTF-8")
+            val url = "${endpoint()}diang?$platform=$enc&n=$index"
+            runCatching {
+                val resp = httpGet(url)
+                if (resp.isBlank()) return@runCatching ""
+                val json = JSONObject(resp)
+                if (!ok(json)) return@runCatching ""
+                val d = json.optJSONObject("data") ?: json.optJSONObject("result") ?: return@runCatching ""
+                firstString(d, "lrc", "lyric", "lyrics", "lrcText", "lrcContent")
+            }.onFailure { Log.w(TAG, "备用音源取歌词失败: ${it.message}") }.getOrDefault("")
         }
 
     /** 用歌名直接在备用音源兜底找一条能播的（主音源失败时自动调用） */

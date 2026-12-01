@@ -383,10 +383,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun fetchLyrics(song: Song) {
         _lyric.value = LyricResult()
-        if (song.source != "netease" && song.source.isNotEmpty()) return
+        // 旧实现只给网易云取歌词，备用音源 / B站 / 本地歌曲会直接 return，
+        // 全屏播放器点开歌词永远显示「暂无歌词」。现在所有来源都走统一入口。
         viewModelScope.launch {
-            val result = runCatching { repo.fetchLyric(song.id, _ui.value.neteaseCookie) }
-                .getOrDefault(LyricResult())
+            val s = _ui.value
+            val result = runCatching {
+                repo.fetchLyricForSong(song, s.neteaseCookie, s.backupBase)
+            }.getOrDefault(LyricResult())
             _lyric.value = result
         }
     }

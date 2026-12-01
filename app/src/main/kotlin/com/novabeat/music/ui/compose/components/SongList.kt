@@ -33,14 +33,24 @@ import androidx.compose.ui.platform.LocalContext
 import com.novabeat.music.R
 import com.novabeat.music.data.model.Song
 
-/** 封面统一走 crossfade 淡入，避免图片突然跳出来 */
+/** 封面统一走 crossfade 淡入；在线图床带 Referer / UA，避免被防盗链挡成空白 */
 @Composable
 fun coverModel(url: String): Any? {
     if (url.isBlank()) return null
-    return ImageRequest.Builder(LocalContext.current)
+    val builder = ImageRequest.Builder(LocalContext.current)
         .data(url)
         .crossfade(280)
-        .build()
+    if (url.startsWith("http")) {
+        val host = runCatching { java.net.URI(url).host.orEmpty() }.getOrDefault("")
+        builder.setHeader("User-Agent",
+            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+        builder.setHeader("Referer", when {
+            host.contains("126.net") || host.contains("163.com") -> "https://music.163.com/"
+            host.contains("bilibili") || host.contains("hdslb") || host.contains("akamaized") -> "https://www.bilibili.com/"
+            else -> "https://music.163.com/"
+        })
+    }
+    return builder.build()
 }
 
 fun formatTime(ms: Long): String {

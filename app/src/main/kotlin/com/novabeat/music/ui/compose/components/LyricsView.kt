@@ -54,7 +54,7 @@ fun LyricsView(
                 Text("暂无歌词", style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface)
                 Text(
-                    "网易云音源支持官方歌词；B站 / 备用音源暂不提供",
+                    "已尝试按歌名匹配网易云官方歌词，仍未找到。部分冷门曲目可能没有歌词",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

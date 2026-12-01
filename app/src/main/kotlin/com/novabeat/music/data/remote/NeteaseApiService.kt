@@ -49,9 +49,16 @@ class NeteaseApiService(private val cookie: String = "") {
     fun toHttps(url: String): String =
         if (url.startsWith("http://")) "https://" + url.removePrefix("http://") else url
 
-    /** 老接口只给 picId 时拼出官方图片地址 */
-    private fun picFromId(id: String): String =
-        if (id.isBlank() || id == "0") "" else "https://p1.music.126.net/$id.jpg?param=200y200"
+    /**
+     * 老接口只给 picId 时拼出官方图片地址。
+     * 注意：新版接口返回的 `pic_str` 是加密串，明文数字拼 URL 会得到 404；
+     * 这里只接受纯数字 ID，加密串交给 detail / 搜索通道解析。
+     */
+    private fun picFromId(id: String): String {
+        val s = id.trim()
+        if (s.isBlank() || s == "0" || !s.all { it.isDigit() }) return ""
+        return "https://p1.music.126.net/$s.jpg?param=200y200"
+    }
 
     private val randomTexts = listOf(
         "分享一首好听的歌",
@@ -104,11 +111,17 @@ class NeteaseApiService(private val cookie: String = "") {
                     }
                     val albumObj = o.optJSONObject("album") ?: o.optJSONObject("al")
                     val album = albumObj?.let {
-                        val pic = it.optString("picUrl", "")
+                        // 搜索接口在部分环境下只给 pic_str（加密串）/ picId，picUrl 为空。
+                        // 加密串不能拼图床 URL，只保留可用的明文 URL；缺的交给 enrichCovers 补。
+                        val rawPic = it.optString("picUrl", "")
                             .ifBlank { it.optString("img1v1Url", "") }
-                            .ifBlank { it.optString("pic_str", "") }
-                            .ifBlank { picFromId(it.optString("picId", "").ifBlank { it.optLong("pic", 0L).toString() }) }
-                        NeteaseAlbum(name = it.optString("name", ""), picUrl = toHttps(pic))
+                        val pic = when {
+                            rawPic.startsWith("http") -> toHttps(rawPic)
+                            else -> picFromId(
+                                it.optString("picId", "").ifBlank { it.optLong("pic", 0L).toString() }
+                            )
+                        }
+                        NeteaseAlbum(name = it.optString("name", ""), picUrl = pic)
                     }
                     songs.add(
                         NeteaseSong(
@@ -282,6 +295,55 @@ class NeteaseApiService(private val cookie: String = "") {
         }
         result
     }
+
+    /**
+     * 按歌名 + 歌手在网易云官方搜索里找最接近的一首，返回 (歌曲ID, 封面URL)。
+     * 两个用途：
+     * - 搜索结果没给 picUrl、detail 又被风控时，用这条通道兜底补齐封面
+     * - 备用音源 / B站歌曲没有歌词时，借同名网易云歌曲的官方歌词
+     */
+    suspend fun searchBestMatch(keyword: String, artist: String = ""): Pair<String, String> =
+        withContext(Dispatchers.IO) {
+            try {
+                val clean = keyword
+                    .replace(Regex("\\s*[\\[(（][^\\])）]*[\\])）]\\s*"), " ")
+                    .replace(Regex("\\s+"), " ").trim()
+                if (clean.isBlank()) return@withContext "" to ""
+                val url = "$BASE/api/search/get/web?s=${URLEncoder.encode(clean, "UTF-8")}" +
+                        "&type=1&limit=10&offset=0"
+                val json = JSONObject(httpGet(url))
+                if (json.optInt("code", -1) != 200) return@withContext "" to ""
+                val arr = json.optJSONObject("result")?.optJSONArray("songs")
+                    ?: return@withContext "" to ""
+                var bestId = ""
+                var bestCover = ""
+                var bestScore = -1
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val name = o.optString("name", "")
+                    val singers = StringBuilder()
+                    o.optJSONArray("artists")?.let { a ->
+                        for (j in 0 until a.length()) singers.append(a.optJSONObject(j)?.optString("name", "")).append(" ")
+                    }
+                    // 歌名完全一致优先，其次歌手包含，最后取第一条
+                    val score = (if (name.equals(clean, true)) 100 else 0) +
+                        (if (artist.isNotBlank() && singers.contains(artist, true)) 30 else 0) +
+                        (10 - i)
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestId = o.optLong("id", 0L).toString()
+                        val al = o.optJSONObject("album") ?: o.optJSONObject("al")
+                        val raw = al?.optString("picUrl", "")?.ifBlank { al.optString("img1v1Url", "") } ?: ""
+                        bestCover = if (raw.startsWith("http")) toHttps(raw)
+                        else picFromId(al?.optString("picId", "") ?: "")
+                    }
+                }
+                if (bestId == "0") "" to bestCover else bestId to bestCover
+            } catch (e: Exception) {
+                Log.w(TAG, "按歌名匹配失败: ${e.message}")
+                "" to ""
+            }
+        }
 
     /** 官方歌曲详情接口取封面，不再回退到第三方图片服务 */
     suspend fun fetchAlbumCover(songId: String, cookie: String = ""): String =

@@ -6,7 +6,9 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -26,12 +28,17 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -45,6 +52,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -57,12 +68,16 @@ import com.novabeat.music.ui.compose.screens.ProfileScreen
 import com.novabeat.music.ui.compose.screens.SearchScreen
 import com.novabeat.music.ui.compose.theme.NovaBeatTheme
 import com.novabeat.music.ui.compose.theme.ColorPreset
+import com.novabeat.music.ui.compose.theme.NeriMotion
 
+private data class NeriTab(val tab: Tab, val outlined: ImageVector, val filled: ImageVector)
+
+/** 取自 NeriPlayer NeriBottomBar：未选中用线形字形，选中换填充字形 */
 private val tabs = listOf(
-    Tab.HOME to Icons.Default.Home,
-    Tab.SEARCH to Icons.Default.Search,
-    Tab.LIBRARY to Icons.Default.LibraryMusic,
-    Tab.PROFILE to Icons.Default.Person
+    NeriTab(Tab.HOME, Icons.Outlined.Home, Icons.Default.Home),
+    NeriTab(Tab.SEARCH, Icons.Outlined.Search, Icons.Default.Search),
+    NeriTab(Tab.LIBRARY, Icons.Outlined.LibraryMusic, Icons.Default.LibraryMusic),
+    NeriTab(Tab.PROFILE, Icons.Outlined.Person, Icons.Default.Person)
 )
 
 private val pageSpec = tween<Float>(240)
@@ -162,16 +177,7 @@ private fun AppContent(vm: MusicViewModel, ui: UiState) {
                     ) {
                         MiniPlayer(vm, ui, playback)
                     }
-                    NavigationBar {
-                        tabs.forEach { (tab, icon) ->
-                            NavigationBarItem(
-                                selected = ui.tab == tab,
-                                onClick = { vm.setTab(tab) },
-                                icon = { Icon(icon, contentDescription = tab.label) },
-                                label = { Text(tab.label) }
-                            )
-                        }
-                    }
+                    NeriNavigationBar(current = ui.tab, onSelect = vm::setTab)
                 }
             }
         ) { padding ->
@@ -217,6 +223,65 @@ private fun AppContent(vm: MusicViewModel, ui: UiState) {
             modifier = Modifier.fillMaxSize()
         ) {
             FullPlayer(vm, ui, playback, lyric)
+        }
+    }
+}
+
+/**
+ * 底部导航，结构取自 NeriPlayer 的 NeriBottomBar（GPL-3.0）：
+ * 透明容器、无 tonal 高度、选中态 secondaryContainer 指示器（alpha 0.72）、
+ * 图标 180ms Crossfade + 填充字形切换 + spring 弹跳、选中标签 SemiBold。
+ */
+@Composable
+private fun NeriNavigationBar(current: Tab, onSelect: (Tab) -> Unit) {
+    NavigationBar(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 0.dp
+    ) {
+        tabs.forEach { item ->
+            val selected = current == item.tab
+            val pop = remember { Animatable(1f) }
+            LaunchedEffect(selected) {
+                if (selected) {
+                    pop.snapTo(0.84f)
+                    pop.animateTo(1f, NeriMotion.bouncy())
+                }
+            }
+            NavigationBarItem(
+                selected = selected,
+                onClick = { onSelect(item.tab) },
+                icon = {
+                    Crossfade(targetState = selected, animationSpec = tween(180), label = "tab-icon") { isSelected ->
+                        Icon(
+                            imageVector = if (isSelected) item.filled else item.outlined,
+                            contentDescription = item.tab.label,
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = pop.value
+                                scaleY = pop.value
+                            }
+                        )
+                    }
+                },
+                label = {
+                    Text(
+                        item.tab.label,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                alwaysShowLabel = true,
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                    indicatorColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            )
         }
     }
 }

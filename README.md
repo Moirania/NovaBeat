@@ -222,6 +222,8 @@ NovaBeat/
 
 ## 致谢
 
+界面结构、几何常量与动效语汇取自 [cwuom/NeriPlayer](https://github.com/cwuom/NeriPlayer)（GPL-3.0）：首页分区与歌单卡片、迷你播放器浮动卡片、播放页的封面与歌词分区、底部导航的选中态切换，以及连续曲率圆角形状，均按其源码移植，仅去掉了原工程中与本项目无关的模块依赖。相关文件在源码头部标注了来源。
+
 设计规则参考 [hamen/material-3-skill](https://github.com/hamen/material-3-skill) 与 [skydashnet/material-design-3-ui-skill](https://github.com/skydashnet/material-design-3-ui-skill)，两份技能包以各自许可证收录于 `skills/`。界面图标取自 Google Material Icons，品牌标识取自 Simple Icons，收款码图片由项目自行提供。
 
 ---
