@@ -1,6 +1,6 @@
 package com.novabeat.podcast.ui.components
 
-import androidx.compose.animation.animateDpAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -121,8 +121,8 @@ fun SectionTitle(
 fun NovaBeatFilterChip(
     text: String,
     selected: Boolean,
-    onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onClick: () -> Unit,
 ) {
     FilterChip(
         selected = selected,

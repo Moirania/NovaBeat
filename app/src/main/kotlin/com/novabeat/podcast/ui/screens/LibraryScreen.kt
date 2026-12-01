@@ -95,18 +95,26 @@ fun LibraryScreen(vm: NovaBeatViewModel, modifier: Modifier = Modifier) {
 
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NovaBeatFilterChip("已订阅", vm.libraryFilter == LibraryFilter.SUBSCRIBED) {
-                    vm.setLibraryFilter(LibraryFilter.SUBSCRIBED)
-                }
-                NovaBeatFilterChip("已下载", vm.libraryFilter == LibraryFilter.DOWNLOADED) {
-                    vm.setLibraryFilter(LibraryFilter.DOWNLOADED)
-                }
-                NovaBeatFilterChip("最近播放", vm.libraryFilter == LibraryFilter.RECENT) {
-                    vm.setLibraryFilter(LibraryFilter.RECENT)
-                }
-                NovaBeatFilterChip("队列", vm.libraryFilter == LibraryFilter.QUEUE) {
-                    vm.setLibraryFilter(LibraryFilter.QUEUE)
-                }
+                NovaBeatFilterChip(
+                    "已订阅",
+                    vm.libraryFilter == LibraryFilter.SUBSCRIBED,
+                    onClick = { vm.setLibraryFilter(LibraryFilter.SUBSCRIBED) },
+                )
+                NovaBeatFilterChip(
+                    "已下载",
+                    vm.libraryFilter == LibraryFilter.DOWNLOADED,
+                    onClick = { vm.setLibraryFilter(LibraryFilter.DOWNLOADED) },
+                )
+                NovaBeatFilterChip(
+                    "最近播放",
+                    vm.libraryFilter == LibraryFilter.RECENT,
+                    onClick = { vm.setLibraryFilter(LibraryFilter.RECENT) },
+                )
+                NovaBeatFilterChip(
+                    "队列",
+                    vm.libraryFilter == LibraryFilter.QUEUE,
+                    onClick = { vm.setLibraryFilter(LibraryFilter.QUEUE) },
+                )
             }
         }
 
