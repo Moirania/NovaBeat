@@ -153,12 +153,12 @@ private fun HomeTopRow(vm: NovaBeatViewModel) {
         NovaBeatFilterChip(
             "音乐",
             vm.contentType == ContentType.MUSIC,
-            onClick = { vm.setContentType(ContentType.MUSIC) },
+            onClick = { vm.updateContentType(ContentType.MUSIC) },
         )
         NovaBeatFilterChip(
             "播客",
             vm.contentType == ContentType.PODCAST,
-            onClick = { vm.setContentType(ContentType.PODCAST) },
+            onClick = { vm.updateContentType(ContentType.PODCAST) },
         )
         TouchIconButton(
             Icons.Filled.Settings,

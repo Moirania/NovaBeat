@@ -215,7 +215,7 @@ fun PlayerScreen(vm: NovaBeatViewModel, modifier: Modifier = Modifier) {
                             DropdownMenuItem(
                                 text = { Text("%.2f×".format(value)) },
                                 onClick = {
-                                    vm.setSpeed(value)
+                                    vm.updateSpeed(value)
                                     speedMenuOpen = false
                                 },
                             )

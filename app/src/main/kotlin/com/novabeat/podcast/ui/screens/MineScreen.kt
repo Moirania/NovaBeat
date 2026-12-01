@@ -48,17 +48,17 @@ fun MineScreen(vm: NovaBeatViewModel, modifier: Modifier = Modifier) {
         item { GroupTitle("外观") }
         item {
             ThemeChoice("跟随系统", vm.themeMode == ThemeMode.SYSTEM) {
-                vm.setThemeMode(ThemeMode.SYSTEM)
+                vm.updateThemeMode(ThemeMode.SYSTEM)
             }
         }
         item {
             ThemeChoice("深色", vm.themeMode == ThemeMode.DARK) {
-                vm.setThemeMode(ThemeMode.DARK)
+                vm.updateThemeMode(ThemeMode.DARK)
             }
         }
         item {
             ThemeChoice("浅色", vm.themeMode == ThemeMode.LIGHT) {
-                vm.setThemeMode(ThemeMode.LIGHT)
+                vm.updateThemeMode(ThemeMode.LIGHT)
             }
         }
 
@@ -68,16 +68,16 @@ fun MineScreen(vm: NovaBeatViewModel, modifier: Modifier = Modifier) {
                 title = "减弱动态效果",
                 summary = "开启后所有非必要动画退化为即时状态切换",
                 checked = vm.reduceMotionByUser,
-                onCheckedChange = { vm.setReduceMotionByUser(it) },
+                onCheckedChange = { vm.updateReduceMotionByUser(it) },
             )
         }
 
         item { GroupTitle("下载位置") }
         item {
-            SettingRadio("公共音乐目录", vm.downloadToPublic) { vm.setDownloadToPublic(true) }
+            SettingRadio("公共音乐目录", vm.downloadToPublic) { vm.updateDownloadToPublic(true) }
         }
         item {
-            SettingRadio("应用私有目录", !vm.downloadToPublic) { vm.setDownloadToPublic(false) }
+            SettingRadio("应用私有目录", !vm.downloadToPublic) { vm.updateDownloadToPublic(false) }
         }
 
         item { GroupTitle("内容") }

@@ -70,7 +70,7 @@ fun SearchScreen(vm: NovaBeatViewModel, modifier: Modifier = Modifier) {
         item {
             TextField(
                 value = vm.query,
-                onValueChange = { vm.setQuery(it) },
+                onValueChange = { vm.updateQuery(it) },
                 placeholder = { Text("节目、单集或主播") },
                 leadingIcon = {
                     Icon(Icons.Filled.Search, contentDescription = null)
@@ -100,7 +100,7 @@ fun SearchScreen(vm: NovaBeatViewModel, modifier: Modifier = Modifier) {
                         Row(horizontalArrangement = Arrangement.spacedBy(NovaBeatDimens.ItemGap)) {
                             rowRoles.forEach { role ->
                                 Box(Modifier.weight(1f)) {
-                                    CategoryTile(role) { vm.setQuery(role.title) }
+                                    CategoryTile(role) { vm.updateQuery(role.title) }
                                 }
                             }
                         }

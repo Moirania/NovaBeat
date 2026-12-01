@@ -58,7 +58,7 @@ class NovaBeatViewModel : ViewModel() {
         detailPodcastId = null
     }
 
-    fun setContentType(value: ContentType) { contentType = value }
+    fun updateContentType(value: ContentType) { contentType = value }
     fun openPlayer() { showPlayer = true }
     fun closePlayer() { showPlayer = false }
     fun openDetail(id: String) { detailPodcastId = id }
@@ -69,14 +69,14 @@ class NovaBeatViewModel : ViewModel() {
         subscribedIds = if (id in subscribedIds) subscribedIds - id else subscribedIds + id
     }
 
-    fun setThemeMode(value: ThemeMode) { themeMode = value }
-    fun setReduceMotionByUser(value: Boolean) { reduceMotionByUser = value }
-    fun setSpeed(value: Float) { speed = value }
+    fun updateThemeMode(value: ThemeMode) { themeMode = value }
+    fun updateReduceMotionByUser(value: Boolean) { reduceMotionByUser = value }
+    fun updateSpeed(value: Float) { speed = value }
     fun setSleepTimer(value: Int) { sleepTimerMin = value }
-    fun setLibraryFilter(value: LibraryFilter) { libraryFilter = value }
+    fun updateLibraryFilter(value: LibraryFilter) { libraryFilter = value }
     fun toggleGridView() { gridView = !gridView }
-    fun setDownloadToPublic(value: Boolean) { downloadToPublic = value }
-    fun setQuery(value: String) { query = value }
+    fun updateDownloadToPublic(value: Boolean) { downloadToPublic = value }
+    fun updateQuery(value: String) { query = value }
 
     fun removeHistory(word: String) { history = history - word }
 

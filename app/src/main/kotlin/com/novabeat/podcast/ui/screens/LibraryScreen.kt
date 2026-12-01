@@ -98,22 +98,22 @@ fun LibraryScreen(vm: NovaBeatViewModel, modifier: Modifier = Modifier) {
                 NovaBeatFilterChip(
                     "已订阅",
                     vm.libraryFilter == LibraryFilter.SUBSCRIBED,
-                    onClick = { vm.setLibraryFilter(LibraryFilter.SUBSCRIBED) },
+                    onClick = { vm.updateLibraryFilter(LibraryFilter.SUBSCRIBED) },
                 )
                 NovaBeatFilterChip(
                     "已下载",
                     vm.libraryFilter == LibraryFilter.DOWNLOADED,
-                    onClick = { vm.setLibraryFilter(LibraryFilter.DOWNLOADED) },
+                    onClick = { vm.updateLibraryFilter(LibraryFilter.DOWNLOADED) },
                 )
                 NovaBeatFilterChip(
                     "最近播放",
                     vm.libraryFilter == LibraryFilter.RECENT,
-                    onClick = { vm.setLibraryFilter(LibraryFilter.RECENT) },
+                    onClick = { vm.updateLibraryFilter(LibraryFilter.RECENT) },
                 )
                 NovaBeatFilterChip(
                     "队列",
                     vm.libraryFilter == LibraryFilter.QUEUE,
-                    onClick = { vm.setLibraryFilter(LibraryFilter.QUEUE) },
+                    onClick = { vm.updateLibraryFilter(LibraryFilter.QUEUE) },
                 )
             }
         }
