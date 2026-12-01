@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- C 波形：五条不等高声波竖线，中间最高，向两侧递减。
+     切换方式：把 mipmap-anydpi-v26/ic_launcher.xml 的 foreground 改为本文件。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34,45 L34,63"
+        android:strokeColor="#5A1ED760"
+        android:strokeWidth="7"
+        android:strokeLineCap="round" />
+
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M45,38 L45,70"
+        android:strokeColor="#A51ED760"
+        android:strokeWidth="7"
+        android:strokeLineCap="round" />
+
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M56,31 L56,77"
+        android:strokeColor="#FF1ED760"
+        android:strokeWidth="7"
+        android:strokeLineCap="round" />
+
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M67,38 L67,70"
+        android:strokeColor="#A51ED760"
+        android:strokeWidth="7"
+        android:strokeLineCap="round" />
+
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M78,45 L78,63"
+        android:strokeColor="#5A1ED760"
+        android:strokeWidth="7"
+        android:strokeLineCap="round" />
+</vector>

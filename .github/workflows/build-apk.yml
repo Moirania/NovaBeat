@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -28,22 +28,13 @@ jobs:
         run: |
           set +e
           SDKROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          echo "SDKROOT=$SDKROOT"
-          ls -la "$SDKROOT" 2>&1 | head -20
           SM="$(command -v sdkmanager)"
-          if [ -z "$SM" ]; then
-            SM="$(find "$SDKROOT" -name sdkmanager -type f 2>/dev/null | head -1)"
-          fi
-          echo "sdkmanager=$SM"
+          if [ -z "$SM" ]; then SM="$(find "$SDKROOT" -name sdkmanager -type f 2>/dev/null | head -1)"; fi
           if [ -n "$SM" ]; then
             export PATH="$(dirname "$SM"):$PATH"
             yes | "$SM" --licenses > /dev/null 2>&1
             "$SM" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" 2>&1 | tail -30
-            echo "sdkmanager finished with ${PIPESTATUS[0]}"
-          else
-            echo "sdkmanager not found; relying on preinstalled SDK packages"
           fi
-          "$SM" --list 2>/dev/null | grep -E 'android-36|build-tools;36' | head -10
 
       - name: Build debug APK
         run: |
@@ -81,3 +72,26 @@ jobs:
           name: novabeat-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
+
+      # 临时通道：仅手动触发时执行，用于覆盖 26.7.0 资产并取回 APK。
+      # 取包完成后恢复为干净工作流，权限回到 contents: read。
+      - name: Replace release asset and push fetch branch
+        if: success() && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          APK="$(ls app/build/outputs/apk/debug/*.apk | head -1)"
+          cp "$APK" /tmp/NovaBeat-26.7.0-debug.apk
+          sha256sum /tmp/NovaBeat-26.7.0-debug.apk
+          gh release upload v26.7.0 /tmp/NovaBeat-26.7.0-debug.apk --clobber
+          gh release edit v26.7.0 --title "NovaBeat 26.7.0 · 播客 App 第一阶段" --notes-file docs/releases/26.7.0.md
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan ci-asset
+          find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          cp /tmp/NovaBeat-26.7.0-debug.apk ./NovaBeat-26.7.0-debug.apk
+          git add -f NovaBeat-26.7.0-debug.apk
+          git commit -m "ci: NovaBeat 26.7.0 debug APK (新图标)"
+          git push --force origin ci-asset

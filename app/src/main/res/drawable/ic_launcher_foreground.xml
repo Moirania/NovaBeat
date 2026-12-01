@@ -1,34 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- A 回声（默认）：亮绿圆环表示单集与循环，白色三角表示播放。
+     几何约束在 24..84 的自适应图标安全区内，不使用阴影与渐变。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- 麦克风主体：方形语义形状，与音乐 App 的圆形唱片区分 -->
     <path
         android:fillColor="#1ED760"
-        android:pathData="M46,30 L62,30 A9,9 0 0 1 71,39 L71,55 A9,9 0 0 1 62,64 L46,64 A9,9 0 0 1 37,55 L37,39 A9,9 0 0 1 46,30 Z" />
+        android:fillType="evenOdd"
+        android:pathData="M24,54 C24,37.4 37.4,24 54,24 C70.6,24 84,37.4 84,54 C84,70.6 70.6,84 54,84 C37.4,84 24,70.6 24,54 Z
+                          M31,54 C31,41.3 41.3,31 54,31 C66.7,31 77,41.3 77,54 C77,66.7 66.7,77 54,77 C41.3,77 31,66.7 31,54 Z" />
 
-    <!-- 左右声波弧线 -->
     <path
-        android:fillColor="#00000000"
-        android:pathData="M29,43 A23,23 0 0 0 29,65"
-        android:strokeColor="#1ED760"
-        android:strokeWidth="5"
-        android:strokeLineCap="round" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M79,43 A23,23 0 0 1 79,65"
-        android:strokeColor="#1ED760"
-        android:strokeWidth="5"
-        android:strokeLineCap="round" />
-
-    <!-- 支架与底座 -->
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M38,60 A16,16 0 0 0 70,60 M54,76 L54,84 M44,84 L64,84"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="5"
-        android:strokeLineCap="round" />
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M47,41 L47,67 L69,54 Z" />
 </vector>
