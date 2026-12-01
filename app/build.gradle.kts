@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.novabeat.podcast"
+    namespace = "com.novabeat.music"
     compileSdk = 36
 
     defaultConfig {
@@ -13,8 +13,8 @@ android {
         applicationId = "com.novabeat.music"
         minSdk = 28
         targetSdk = 36
-        versionCode = 7
-        versionName = "26.7.0"
+        versionCode = 8
+        versionName = "26.8.0"
     }
 
     signingConfigs {
@@ -57,6 +57,7 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.coroutines.android)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
@@ -65,4 +66,11 @@ dependencies {
     implementation(libs.androidx.compose.animation)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
+
+    implementation(libs.media3.common)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.datasource)
+    implementation(libs.media3.session)
+    implementation(libs.coil.compose)
+    implementation(libs.gson)
 }
