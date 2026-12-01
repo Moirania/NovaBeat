@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -72,3 +72,30 @@ jobs:
           name: novabeat-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
+
+      # 临时通道：仅手动触发时执行，取包完成后恢复为干净工作流。
+      - name: Publish 26.8.0 and push fetch branch
+        if: success() && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          APK="$(ls app/build/outputs/apk/debug/*.apk | head -1)"
+          cp "$APK" /tmp/NovaBeat-26.8.0-debug.apk
+          sha256sum /tmp/NovaBeat-26.8.0-debug.apk
+          if gh release view v26.8.0 >/dev/null 2>&1; then
+            gh release upload v26.8.0 /tmp/NovaBeat-26.8.0-debug.apk --clobber
+            gh release edit v26.8.0 --notes-file docs/releases/26.8.0.md
+          else
+            gh release create v26.8.0 /tmp/NovaBeat-26.8.0-debug.apk \
+              --title "NovaBeat 26.8.0 · 四音源音乐播放器" \
+              --notes-file docs/releases/26.8.0.md
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan ci-asset
+          find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          cp /tmp/NovaBeat-26.8.0-debug.apk ./NovaBeat-26.8.0-debug.apk
+          git add -f NovaBeat-26.8.0-debug.apk
+          git commit -m "ci: NovaBeat 26.8.0 debug APK"
+          git push --force origin ci-asset
