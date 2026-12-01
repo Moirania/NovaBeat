@@ -40,11 +40,14 @@ import com.novabeat.music.ui.compose.ProgressStyle
 import com.novabeat.music.ui.compose.UiState
 import com.novabeat.music.ui.compose.theme.AppShape
 import com.novabeat.music.ui.compose.theme.Spacing
+import androidx.compose.ui.unit.dp
 
 @Composable
 fun MiniPlayer(vm: MusicViewModel, ui: UiState, playback: PlaybackState) {
     val song = playback.currentSong ?: return
-    val (position, duration) by vm.progress.collectAsState()
+    val progressPair by vm.progress.collectAsState()
+    val position = progressPair.first
+    val duration = progressPair.second
     // 圆环在 64dp 的迷你条里语义不清，退化为线性滑块
     val style = if (ui.progressStyle == ProgressStyle.RING) ProgressStyle.LINEAR else ui.progressStyle
 

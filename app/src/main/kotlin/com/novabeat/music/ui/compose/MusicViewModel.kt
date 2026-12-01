@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 enum class Tab(val label: String) { HOME("首页"), SEARCH("搜索"), LIBRARY("音乐库"), PROFILE("我的") }

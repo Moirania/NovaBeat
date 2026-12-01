@@ -317,7 +317,7 @@ class NeteaseApiService(private val cookie: String = "") {
     )
 
     private fun normalizeTitle(s: String): String = s.lowercase()
-        .replace(Regex("[\p{P}\p{S}\s]+"), "")
+        .replace(Regex("""[\p{P}\p{S}\s]+"""), "")
         .trim()
 
     private fun versionFlags(s: String): Set<String> {
@@ -349,8 +349,8 @@ class NeteaseApiService(private val cookie: String = "") {
     private suspend fun searchCandidates(keyword: String, artist: String): List<Candidate> =
         withContext(Dispatchers.IO) {
             val clean = keyword
-                .replace(Regex("\s*[\[(（][^\])）]*[\])）]\s*"), " ")
-                .replace(Regex("\s+"), " ").trim()
+                .replace(Regex("""\s*[\[(（][^\])）]*[\])）]\s*"""), " ")
+                .replace(Regex("""\s+"""), " ").trim()
             if (clean.isBlank()) return@withContext emptyList()
             // 带上歌手一起搜，让官方排序先按相关性收敛
             val q = if (artist.isNotBlank()) "$clean $artist" else clean

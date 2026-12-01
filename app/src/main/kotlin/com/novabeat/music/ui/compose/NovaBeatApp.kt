@@ -260,18 +260,19 @@ private fun AppContent(vm: MusicViewModel, ui: UiState) {
                         }
                     }
                 }
-
-                AnimatedVisibility(
-                    visible = ui.showPlayer && playback.currentSong != null,
-                    enter = if (reduceMotion) fadeIn(tween(0))
-                    else slideInVertically(tween(AppMotion.EnterMs, easing = AppMotion.EmphasizedDecelerate)) { it } + fadeIn(),
-                    exit = if (reduceMotion) fadeOut(tween(0))
-                    else slideOutVertically(tween(AppMotion.ExitMs, easing = AppMotion.EmphasizedAccelerate)) { it } + fadeOut(),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    FullPlayer(vm, ui, playback, lyric)
-                }
             }
+        }
+
+        // 放在 BoxWithConstraints 直接子级，避开 RowScope.AnimatedVisibility 的重载歧义
+        AnimatedVisibility(
+            visible = ui.showPlayer && playback.currentSong != null,
+            enter = if (reduceMotion) fadeIn(tween(0))
+            else slideInVertically(tween(AppMotion.EnterMs, easing = AppMotion.EmphasizedDecelerate)) { it } + fadeIn(),
+            exit = if (reduceMotion) fadeOut(tween(0))
+            else slideOutVertically(tween(AppMotion.ExitMs, easing = AppMotion.EmphasizedAccelerate)) { it } + fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            FullPlayer(vm, ui, playback, lyric)
         }
     }
 }

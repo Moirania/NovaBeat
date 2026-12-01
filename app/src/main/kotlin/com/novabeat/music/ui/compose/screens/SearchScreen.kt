@@ -42,6 +42,7 @@ import com.novabeat.music.ui.compose.components.SectionHeader
 import com.novabeat.music.ui.compose.components.SongListRow
 import com.novabeat.music.ui.compose.components.StateBlock
 import com.novabeat.music.ui.compose.theme.Spacing
+import androidx.compose.ui.unit.dp
 
 @Composable
 fun SearchScreen(vm: MusicViewModel, ui: UiState) {

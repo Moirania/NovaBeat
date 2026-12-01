@@ -74,7 +74,9 @@ private val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
 @Composable
 fun FullPlayer(vm: MusicViewModel, ui: UiState, playback: PlaybackState, lyric: LyricResult) {
     val song = playback.currentSong ?: return
-    val (position, duration) by vm.progress.collectAsState()
+    val progressPair by vm.progress.collectAsState()
+    val position = progressPair.first
+    val duration = progressPair.second
     val downloadProgress by vm.downloadProgress.collectAsState()
     val downloads by vm.downloads.collectAsState()
     val dState = downloadProgress[song.id]
