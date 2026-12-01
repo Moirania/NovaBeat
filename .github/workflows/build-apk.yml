@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -72,26 +72,3 @@ jobs:
           name: novabeat-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
-
-      # 临时通道：仅手动触发时执行，用于覆盖 26.7.0 资产并取回 APK。
-      # 取包完成后恢复为干净工作流，权限回到 contents: read。
-      - name: Replace release asset and push fetch branch
-        if: success() && github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -e
-          APK="$(ls app/build/outputs/apk/debug/*.apk | head -1)"
-          cp "$APK" /tmp/NovaBeat-26.7.0-debug.apk
-          sha256sum /tmp/NovaBeat-26.7.0-debug.apk
-          gh release upload v26.7.0 /tmp/NovaBeat-26.7.0-debug.apk --clobber
-          gh release edit v26.7.0 --title "NovaBeat 26.7.0 · 播客 App 第一阶段" --notes-file docs/releases/26.7.0.md
-
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout --orphan ci-asset
-          find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
-          cp /tmp/NovaBeat-26.7.0-debug.apk ./NovaBeat-26.7.0-debug.apk
-          git add -f NovaBeat-26.7.0-debug.apk
-          git commit -m "ci: NovaBeat 26.7.0 debug APK (新图标)"
-          git push --force origin ci-asset
