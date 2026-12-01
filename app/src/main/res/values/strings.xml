@@ -1,34 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">NovaBeat</string>
-    <string name="player">播放器</string>
-    <string name="library">音乐库</string>
-    <string name="search">搜索</string>
-    <string name="equalizer">均衡器</string>
-    <string name="prev">上一首</string>
-    <string name="next">下一首</string>
-    <string name="play">播放</string>
-    <string name="pause">暂停</string>
-    <string name="now_playing">正在播放</string>
-    <string name="search_hint">搜索歌曲、艺术家</string>
-    <string name="eq_reset">重置均衡器</string>
-    <string name="searching">搜索中</string>
-
-    <!-- M3 重构新增：可访问名称、状态与恢复路径 -->
-    <string name="cd_back">返回</string>
-    <string name="cd_album_art">专辑封面：%1$s</string>
-    <string name="cd_share">分享</string>
-    <string name="cd_download">下载</string>
-    <string name="queue">播放队列</string>
-    <string name="empty_queue">播放队列是空的，去音乐库挑一首吧</string>
-    <string name="buffering">正在缓冲…</string>
-    <string name="retry">重试</string>
-    <string name="error_prefix">播放失败：%1$s</string>
-    <string name="share">分享</string>
-    <string name="nav_player">正在播放</string>
-    <string name="nav_library">音乐库</string>
-    <string name="nav_search">搜索</string>
-    <string name="nav_equalizer">均衡器</string>
-    <string name="source_netease">网易云音乐 · 官方接口</string>
-    <string name="source_local">本地音乐</string>
-    <string name="cd_source_logo">音源品牌图标</string>
+    <string name="cd_default_avatar">默认头像，打开个人设置</string>
+    <string name="cd_settings">设置</string>
+    <string name="cd_search">搜索</string>
+    <string name="cd_add_subscription">添加订阅源</string>
+    <string name="cd_back">返回上一页</string>
+    <string name="cd_more">更多操作</string>
+    <string name="cd_share">分享节目</string>
+    <string name="cd_collapse_player">收起播放页</string>
+    <string name="cd_play">播放</string>
+    <string name="cd_pause">暂停</string>
+    <string name="cd_previous_episode">上一集</string>
+    <string name="cd_next_episode">下一集</string>
+    <string name="cd_rewind_15">跳回 15 秒</string>
+    <string name="cd_forward_30">快进 30 秒</string>
+    <string name="cd_favorite">收藏本集</string>
+    <string name="cd_download">下载本集</string>
+    <string name="cd_subscribe">订阅该节目</string>
+    <string name="cd_unsubscribe">取消订阅</string>
+    <string name="cd_remove_history">删除这条搜索历史</string>
+    <string name="cd_toggle_view">切换网格与列表视图</string>
 </resources>

@@ -1,22 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- NovaBeat 26.6.0 品牌图形：三条声波 + 八分音符。
-     全部为本项目自绘几何路径，非通用图标染色冒充品牌 Logo。
-     图形位于 108dp 画布的中心 66dp 安全区内。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- 声波 -->
-    <path android:fillColor="#FFFFFFFF"
-        android:pathData="M24,50h5v18h-5z M32,43h5v32h-5z M40,53h5v12h-5z" />
-    <!-- 符头 -->
-    <path android:fillColor="#FFFFFFFF"
-        android:pathData="M46,72a10,8 0 1,0 20,0a10,8 0 1,0 -20,0z" />
-    <!-- 符干 -->
-    <path android:fillColor="#FFFFFFFF"
-        android:pathData="M63,32h6v40h-6z" />
-    <!-- 旗 -->
-    <path android:fillColor="#FFFFFFFF"
-        android:pathData="M69,32 C80,36 84,46 81,57 C79,47 74,42 69,41 Z" />
+
+    <!-- 麦克风主体：方形语义形状，与音乐 App 的圆形唱片区分 -->
+    <path
+        android:fillColor="#1ED760"
+        android:pathData="M46,30 L62,30 A9,9 0 0 1 71,39 L71,55 A9,9 0 0 1 62,64 L46,64 A9,9 0 0 1 37,55 L37,39 A9,9 0 0 1 46,30 Z" />
+
+    <!-- 左右声波弧线 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M29,43 A23,23 0 0 0 29,65"
+        android:strokeColor="#1ED760"
+        android:strokeWidth="5"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M79,43 A23,23 0 0 1 79,65"
+        android:strokeColor="#1ED760"
+        android:strokeWidth="5"
+        android:strokeLineCap="round" />
+
+    <!-- 支架与底座 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M38,60 A16,16 0 0 0 70,60 M54,76 L54,84 M44,84 L64,84"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="5"
+        android:strokeLineCap="round" />
 </vector>
