@@ -21,4 +21,11 @@
     <string name="cd_unsubscribe">取消订阅</string>
     <string name="cd_remove_history">删除这条搜索历史</string>
     <string name="cd_toggle_view">切换网格与列表视图</string>
+    <string name="sponsor_title">支持作者</string>
+    <string name="sponsor_intro">如果它陪你多听完了一集，可以请作者喝杯咖啡。三张码都是原图，点开可放大。</string>
+    <string name="sponsor_note">量力而行，不必勉强。收听本身已经是最好的支持。</string>
+    <string name="sponsor_image_missing">图片未能载入</string>
+    <string name="sponsor_tap_to_close">点击任意处关闭</string>
+    <string name="cd_enlarge_code">放大收款码</string>
+    <string name="cd_close_preview">关闭全屏预览</string>
 </resources>

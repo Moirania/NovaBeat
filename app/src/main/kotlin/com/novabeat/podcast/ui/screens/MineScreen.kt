@@ -80,12 +80,12 @@ fun MineScreen(vm: NovaBeatViewModel, modifier: Modifier = Modifier) {
             SettingRadio("应用私有目录", !vm.downloadToPublic) { vm.updateDownloadToPublic(false) }
         }
 
-        item { GroupTitle("内容") }
+        item { GroupTitle("关于与支持") }
         item {
             SettingAction(
-                title = "订阅源管理",
-                summary = "RSS / Atom 与 OPML 导入将在第二阶段接入",
-            ) { vm.showInfo("RSS / OPML 订阅将在第二阶段接入") }
+                title = "支持作者",
+                summary = "支付宝、微信与微信赞赏码，点开可放大",
+            ) { vm.openSponsor() }
         }
         item {
             SettingAction(

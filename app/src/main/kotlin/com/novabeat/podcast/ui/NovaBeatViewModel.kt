@@ -24,6 +24,8 @@ class NovaBeatViewModel : ViewModel() {
         private set
     var detailPodcastId by mutableStateOf<String?>(null)
         private set
+    var showSponsor by mutableStateOf(false)
+        private set
     var isPlaying by mutableStateOf(false)
         private set
     var subscribedIds by mutableStateOf(setOf("p1", "p2", "p3", "p5"))
@@ -56,6 +58,7 @@ class NovaBeatViewModel : ViewModel() {
     fun selectDestination(value: Destination) {
         destination = value
         detailPodcastId = null
+        showSponsor = false
     }
 
     fun updateContentType(value: ContentType) { contentType = value }
@@ -63,6 +66,8 @@ class NovaBeatViewModel : ViewModel() {
     fun closePlayer() { showPlayer = false }
     fun openDetail(id: String) { detailPodcastId = id }
     fun closeDetail() { detailPodcastId = null }
+    fun openSponsor() { showSponsor = true }
+    fun closeSponsor() { showSponsor = false }
     fun togglePlay() { isPlaying = !isPlaying }
 
     fun toggleSubscribe(id: String) {

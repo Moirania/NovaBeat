@@ -49,6 +49,7 @@ import com.novabeat.podcast.ui.screens.MineScreen
 import com.novabeat.podcast.ui.screens.PlayerScreen
 import com.novabeat.podcast.ui.screens.SearchScreen
 import com.novabeat.podcast.ui.screens.ShowDetailScreen
+import com.novabeat.podcast.ui.screens.SponsorScreen
 
 @Composable
 fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
@@ -141,6 +142,10 @@ private fun MainScaffold(vm: NovaBeatViewModel, reduced: Boolean) {
 
 @Composable
 private fun ScreenHost(vm: NovaBeatViewModel, reduced: Boolean) {
+    if (vm.showSponsor) {
+        SponsorScreen(vm)
+        return
+    }
     val detailId = vm.detailPodcastId
     if (detailId != null) {
         ShowDetailScreen(SampleData.podcastOf(detailId), vm)
