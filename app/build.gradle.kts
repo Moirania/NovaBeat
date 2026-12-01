@@ -12,8 +12,8 @@ android {
         applicationId = "com.novabeat.music"
         minSdk = 24
         targetSdk = 36
-        versionCode = 5
-        versionName = "26.5.0"
+        versionCode = 6
+        versionName = "26.6.0"
 
         testInstrumentationRunner = "androidx.test.junit.runner.AndroidJUnitRunner"
     }

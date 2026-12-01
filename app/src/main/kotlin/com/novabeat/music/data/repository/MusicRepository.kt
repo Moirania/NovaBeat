@@ -203,7 +203,9 @@ class MusicRepository(private val context: Context) {
         biliCookie: String = "",
         backupBase: String = BackupMusicApiService.DEFAULT_BASE
     ): List<String> {
-        if (song.url.startsWith("http") || song.url.startsWith("content://")) {
+        // 已下载的私有目录文件是 file://，本地扫描结果是 content://，两者都可直接交给播放器
+        if (song.url.startsWith("http") || song.url.startsWith("content://") ||
+            song.url.startsWith("file://")) {
             return listOf(normalizeUrl(song.url))
         }
         val list: List<String> = when (song.source) {
@@ -224,10 +226,14 @@ class MusicRepository(private val context: Context) {
         }
         // 备用音源服务方返回的 CDN 可能只支持 http，保持原样交给播放器
         if (song.source == "backup") {
-            return list.filter { it.startsWith("http") || it.startsWith("content://") }.distinct()
+            return list.filter {
+                it.startsWith("http") || it.startsWith("content://") || it.startsWith("file://")
+            }.distinct()
         }
         return list.map(::normalizeUrl)
-            .filter { it.startsWith("http") || it.startsWith("content://") }
+            .filter {
+                it.startsWith("http") || it.startsWith("content://") || it.startsWith("file://")
+            }
             .distinct()
     }
 
@@ -279,12 +285,27 @@ class MusicRepository(private val context: Context) {
     suspend fun fetchLyricByTitle(
         title: String,
         artist: String = "",
-        cookie: String = ""
+        cookie: String = "",
+        strict: Boolean = true
     ): LyricResult {
         val s = if (cookie.isNotBlank()) netease.withCookie(cookie) else netease
-        val (id, _) = runCatching { s.searchBestMatch(title, artist) }.getOrDefault("" to "")
-        if (id.isBlank()) return LyricResult()
-        return runCatching { s.getLyric(id) }.getOrDefault(LyricResult())
+        val strictMatch = s.searchLyricMatch(title, artist)
+        val match = strictMatch ?: if (!strict) {
+            // 仅用于用户显式放宽；默认绝不走这里，避免「歌词不匹配严重」
+            val (id, _) = s.searchBestMatch(title, artist)
+            if (id.isBlank()) null
+            else NeteaseApiService.LyricMatch(id, "", title, artist, 0.6f)
+        } else null
+        if (match == null) return LyricResult()
+        val result = runCatching { s.getLyric(match.id) }.getOrDefault(LyricResult())
+        if (result.lines.isEmpty()) return LyricResult()
+        val pct = (match.confidence * 100).toInt()
+        return result.copy(
+            sourceLabel = "按歌名近似匹配：${match.matchedTitle}" +
+                (if (match.matchedArtist.isNotBlank()) " · ${match.matchedArtist}" else "") +
+                "（置信度 $pct%）",
+            matchConfidence = match.confidence
+        )
     }
 
     /**
@@ -296,25 +317,38 @@ class MusicRepository(private val context: Context) {
     suspend fun fetchLyricForSong(
         song: Song,
         cookie: String = "",
-        backupBase: String = BackupMusicApiService.DEFAULT_BASE
+        backupBase: String = BackupMusicApiService.DEFAULT_BASE,
+        allowApproximateMatch: Boolean = true
     ): LyricResult {
         val s = if (cookie.isNotBlank()) netease.withCookie(cookie) else netease
         return when (song.source) {
-            "netease" -> runCatching { s.getLyric(song.id) }.getOrDefault(LyricResult())
+            "netease" -> {
+                val r = runCatching {
+                    s.getLyric(song.id.removePrefix("netease_"))
+                }.getOrDefault(LyricResult())
+                if (r.lines.isEmpty()) LyricResult()
+                else r.copy(sourceLabel = "网易云官方歌词", matchConfidence = 1f)
+            }
             "backup" -> {
                 val (platform, keyword, index) = parseBackupId(song.id)
                 val raw = runCatching {
                     backup(backupBase).fetchLrc(keyword, index, platform)
                 }.getOrDefault("")
                 if (raw.isNotBlank()) {
-                    LyricResult(rawLrc = raw, lines = s.parseLrc(raw))
-                } else {
-                    fetchLyricByTitle(song.title, song.artist, cookie)
-                }
+                    val lines = s.parseLrc(raw)
+                    if (lines.isNotEmpty()) LyricResult(
+                        rawLrc = raw, lines = lines,
+                        sourceLabel = "备用音源自带歌词", matchConfidence = 1f
+                    ) else approximate(song, cookie, allowApproximateMatch)
+                } else approximate(song, cookie, allowApproximateMatch)
             }
-            else -> fetchLyricByTitle(song.title, song.artist, cookie)
+            else -> approximate(song, cookie, allowApproximateMatch)
         }
     }
+
+    private suspend fun approximate(song: Song, cookie: String, allow: Boolean): LyricResult =
+        if (allow) fetchLyricByTitle(song.title, song.artist, cookie, strict = true)
+        else LyricResult(sourceLabel = "已关闭按歌名自动匹配，可在「我的」中开启")
 
     fun getRandomShareText(): String = netease.getRandomText()
 }

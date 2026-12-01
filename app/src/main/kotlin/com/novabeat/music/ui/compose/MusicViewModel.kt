@@ -16,6 +16,8 @@ import com.novabeat.music.data.model.PlaybackState
 import com.novabeat.music.data.model.RepeatMode
 import com.novabeat.music.data.model.Song
 import com.novabeat.music.data.remote.BackupMusicApiService
+import com.novabeat.music.download.DownloadLocation
+import com.novabeat.music.download.DownloadManager
 import com.novabeat.music.data.repository.MusicRepository
 import com.novabeat.music.data.repository.MusicSource
 import com.novabeat.music.service.PlayerService
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 enum class Tab(val label: String) { HOME("首页"), SEARCH("搜索"), LIBRARY("音乐库"), PROFILE("我的") }
@@ -58,6 +61,9 @@ data class UiState(
     val backupPlatform: BackupMusicApiService.Platform = BackupMusicApiService.Platform.QQ,
     val backupBase: String = BackupMusicApiService.DEFAULT_BASE,
     val autoFallback: Boolean = true,
+    val autoMatchLyrics: Boolean = true,
+    val reduceMotion: Boolean = false,
+    val downloadedSongs: List<Song> = emptyList(),
     val progressStyle: ProgressStyle = ProgressStyle.LINEAR,
     val progressAnimation: ProgressAnimation = ProgressAnimation.FLOW,
     val lyricAnimation: LyricAnimation = LyricAnimation.FADE,
@@ -69,6 +75,7 @@ data class UiState(
 class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repo = MusicRepository(app)
+    private val downloadManager = DownloadManager(app)
     private val prefs = app.getSharedPreferences("novabeat", Context.MODE_PRIVATE)
     private val gson = Gson()
     private val songListType = object : TypeToken<List<Song>>() {}.type
@@ -117,6 +124,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             backupBase = prefs.getString("backup_base", BackupMusicApiService.DEFAULT_BASE)
                 ?: BackupMusicApiService.DEFAULT_BASE,
             autoFallback = prefs.getBoolean("auto_fallback", true),
+            autoMatchLyrics = prefs.getBoolean("auto_match_lyrics", true),
+            reduceMotion = runCatching {
+                android.provider.Settings.Global.getFloat(
+                    app.contentResolver,
+                    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f
+                ) < 0.5f
+            }.getOrDefault(false),
             progressStyle = runCatching { ProgressStyle.valueOf(prefs.getString("progress_style", "LINEAR") ?: "LINEAR") }.getOrDefault(ProgressStyle.LINEAR),
             progressAnimation = runCatching { ProgressAnimation.valueOf(prefs.getString("progress_animation", "FLOW") ?: "FLOW") }.getOrDefault(ProgressAnimation.FLOW),
             lyricAnimation = runCatching { LyricAnimation.valueOf(prefs.getString("lyric_animation", "FADE") ?: "FADE") }.getOrDefault(LyricAnimation.FADE),
@@ -131,12 +145,22 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         .flatMapLatest { it?.playbackState ?: flowOf(PlaybackState()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PlaybackState())
 
+    /** 高频进度独立流：只有进度条与歌词订阅，避免每 500ms 重组整棵 UI 树 */
+    val progress: StateFlow<Pair<Long, Long>> = _service
+        .flatMapLatest { it?.progress ?: flowOf(0L to 0L) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L to 0L)
+
+    val downloads = downloadManager.records
+    val downloadProgress = downloadManager.progress
+    val downloadLocation = downloadManager.location
+
     val playerError: StateFlow<String?> = _service
         .flatMapLatest { it?.errors ?: flowOf(null) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val _lyric = MutableStateFlow(LyricResult())
     val lyric: StateFlow<LyricResult> = _lyric.asStateFlow()
+    private var lyricJob: Job? = null
 
     init {
         val ctx = getApplication<Application>()
@@ -144,6 +168,11 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         ContextCompat.startForegroundService(ctx, intent)
         bound = ctx.bindService(intent, connection, Context.BIND_AUTO_CREATE)
         refreshLocal()
+        viewModelScope.launch {
+            downloadManager.records.collect { recs ->
+                _ui.update { it.copy(downloadedSongs = recs.map { r -> r.toSong() }) }
+            }
+        }
     }
 
     override fun onCleared() {
@@ -232,6 +261,43 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString("backup_base", b).apply()
         _ui.update { it.copy(backupBase = b) }
     }
+    fun setAutoMatchLyrics(v: Boolean) {
+        prefs.edit().putBoolean("auto_match_lyrics", v).apply()
+        _ui.update { it.copy(autoMatchLyrics = v) }
+    }
+    fun setDownloadLocation(loc: DownloadLocation) {
+        downloadManager.setLocation(loc)
+        _ui.update { it.copy(message = "已切换为「${loc.label}」，仅对之后的下载生效") }
+    }
+
+    // ---------- 下载 ----------
+    fun download(song: Song) {
+        if (song.source == "downloaded") {
+            _ui.update { it.copy(message = "这首歌已经在本地了") }
+            return
+        }
+        viewModelScope.launch {
+            val s = _ui.value
+            val urls = runCatching {
+                repo.resolveUrls(song, s.neteaseCookie, s.biliCookie, s.backupBase)
+            }.getOrDefault(emptyList())
+            val url = urls.firstOrNull { it.startsWith("http") }
+            if (url.isNullOrBlank()) {
+                _ui.update { it.copy(message = "这首歌暂时没有可下载的直链，可先播放或换一个音源") }
+                return@launch
+            }
+            downloadManager.enqueue(song, url, downloadManager.location.value)
+            _ui.update { it.copy(message = "已加入下载队列") }
+        }
+    }
+    /** 已下载歌曲的 id 带 download_ 前缀，统一还原成下载记录的原始 id */
+    private fun rawDownloadId(songId: String) = songId.removePrefix("download_")
+    fun cancelDownload(songId: String) = downloadManager.cancel(rawDownloadId(songId))
+    fun deleteDownload(songId: String) {
+        downloadManager.recordFor(rawDownloadId(songId))?.let { downloadManager.delete(it) }
+        _ui.update { it.copy(message = "已删除下载文件") }
+    }
+
     fun setAutoFallback(v: Boolean) {
         prefs.edit().putBoolean("auto_fallback", v).apply()
         _ui.update { it.copy(autoFallback = v) }
@@ -266,6 +332,16 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         saveSongs("play_queue", emptyList())
         _ui.update { it.copy(playQueue = emptyList(), message = "播放队列已清空") }
     }
+    fun addToQueue(song: Song) {
+        if (_ui.value.playQueue.any { it.id == song.id }) {
+            _ui.update { it.copy(message = "这首歌已在播放队列中") }
+            return
+        }
+        val next = (_ui.value.playQueue + song).take(100)
+        saveSongs("play_queue", next)
+        _ui.update { it.copy(playQueue = next, message = "已加入播放队列") }
+    }
+
     fun removeFromQueue(songId: String) {
         val next = _ui.value.playQueue.filterNot { it.id == songId }
         saveSongs("play_queue", next)
@@ -382,15 +458,19 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun fetchLyrics(song: Song) {
+        // 取消上一首仍在跑的匹配请求，否则慢请求回来会覆盖当前歌曲的歌词，
+        // 这是「切歌后歌词还停在上一首」的竞态根因。
+        lyricJob?.cancel()
         _lyric.value = LyricResult()
-        // 旧实现只给网易云取歌词，备用音源 / B站 / 本地歌曲会直接 return，
-        // 全屏播放器点开歌词永远显示「暂无歌词」。现在所有来源都走统一入口。
-        viewModelScope.launch {
+        lyricJob = viewModelScope.launch {
             val s = _ui.value
             val result = runCatching {
-                repo.fetchLyricForSong(song, s.neteaseCookie, s.backupBase)
+                repo.fetchLyricForSong(
+                    song, s.neteaseCookie, s.backupBase,
+                    allowApproximateMatch = s.autoMatchLyrics
+                )
             }.getOrDefault(LyricResult())
-            _lyric.value = result
+            if (isActive) _lyric.value = result
         }
     }
 

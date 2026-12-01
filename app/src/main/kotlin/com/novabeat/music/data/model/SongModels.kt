@@ -34,7 +34,10 @@ data class LyricLine(
 data class LyricResult(
     val lines: List<LyricLine> = emptyList(),
     val rawLrc: String = "",
-    val rawTlyric: String = ""
+    val rawTlyric: String = "",
+    /** 歌词来源说明；按歌名近似匹配时写明匹配到哪首、置信度多少，避免「歌词乱配」却不告知 */
+    val sourceLabel: String = "",
+    val matchConfidence: Float = 1f
 )
 
 data class NeteaseSearchResult(

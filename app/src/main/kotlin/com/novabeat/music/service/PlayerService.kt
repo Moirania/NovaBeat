@@ -53,6 +53,15 @@ class PlayerService : Service() {
     private val _playbackState = MutableStateFlow(PlaybackState())
     val playbackState: StateFlow<PlaybackState> = _playbackState
 
+    /**
+     * 高频播放进度独立于 PlaybackState。
+     * 旧实现每 500ms copy 整个 PlaybackState，导致所有订阅者（首页、音乐库、
+     * 迷你播放器、全屏播放器、歌词）整树重组；叠加每帧无限动画后在中低端机上明显掉帧。
+     * 现在只有真正需要进度的组件订阅这一条流。
+     */
+    private val _progress = MutableStateFlow(0L to 0L)
+    val progress: StateFlow<Pair<Long, Long>> = _progress
+
     private val _error = MutableStateFlow<String?>(null)
     val errors: StateFlow<String?> = _error
     fun clearError() { _error.value = null }
@@ -91,9 +100,9 @@ class PlayerService : Service() {
             if (this@PlayerService::exoPlayer.isInitialized) {
                 val pos = exoPlayer.currentPosition
                 val dur = exoPlayer.duration
-                updateState {
-                    copy(currentPositionMs = pos, durationMs = if (dur > 0) dur else durationMs)
-                }
+                // 只推高频流；PlaybackState 里的 durationMs 在切歌时一次性写入，
+                // 不再每 500ms 触发整棵 Compose 树重组。
+                _progress.value = pos to (if (dur > 0) dur else _progress.value.second)
                 handler.postDelayed(this, 500)
             }
         }
@@ -351,7 +360,9 @@ class PlayerService : Service() {
      */
     fun playSong(song: Song, alternatives: List<String> = emptyList()) {
         val urls = (listOf(song.url) + alternatives)
-            .filter { it.startsWith("http") || it.startsWith("content://") }
+            .filter {
+                it.startsWith("http") || it.startsWith("content://") || it.startsWith("file://")
+            }
             .distinct()
         currentAlternatives = urls
         currentAltIndex = 0
@@ -365,6 +376,8 @@ class PlayerService : Service() {
         exoPlayer.setMediaItem(MediaItem.Builder().setUri(primary).setMediaId(song.id).build())
         exoPlayer.prepare()
         exoPlayer.play()
+        // 切歌立刻清零，避免新歌前 500ms 沿用上一首的进度
+        _progress.value = 0L to song.durationMs.coerceAtLeast(0L)
         currentSong = resolved
         currentIndex = newIndex
         updateState {
@@ -387,7 +400,10 @@ class PlayerService : Service() {
         playIndex(if (currentIndex - 1 < 0) queue.size - 1 else currentIndex - 1)
     }
 
-    fun seekTo(positionMs: Long) { exoPlayer.seekTo(positionMs) }
+    fun seekTo(positionMs: Long) {
+        exoPlayer.seekTo(positionMs)
+        _progress.value = positionMs to _progress.value.second
+    }
 
     private fun playIndex(index: Int) {
         val target = queue.getOrNull(index) ?: return

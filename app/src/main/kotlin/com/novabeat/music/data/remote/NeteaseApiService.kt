@@ -296,54 +296,142 @@ class NeteaseApiService(private val cookie: String = "") {
         result
     }
 
+    /** 一次官方搜索的候选，供严格歌词匹配与宽松封面补齐共用 */
+    private data class Candidate(
+        val id: String, val title: String, val artists: String,
+        val cover: String, val rank: Int
+    )
+
+    data class LyricMatch(
+        val id: String, val cover: String, val matchedTitle: String,
+        val matchedArtist: String, val confidence: Float
+    )
+
     /**
-     * 按歌名 + 歌手在网易云官方搜索里找最接近的一首，返回 (歌曲ID, 封面URL)。
-     * 两个用途：
-     * - 搜索结果没给 picUrl、detail 又被风控时，用这条通道兜底补齐封面
-     * - 备用音源 / B站歌曲没有歌词时，借同名网易云歌曲的官方歌词
+     * 版本标记不同（Live / 伴奏 / Remix / 翻唱）时，歌词几乎必然对不上。
+     * 这里把它们单独抽出来做互斥校验，而不是简单删掉后强行匹配。
      */
-    suspend fun searchBestMatch(keyword: String, artist: String = ""): Pair<String, String> =
+    private val versionWords = listOf(
+        "live", "remix", "instrumental", "karaoke", "acoustic", "cover",
+        "伴奏", "纯音乐", "翻唱", "现场", "版", "dj", "radio edit", "demo"
+    )
+
+    private fun normalizeTitle(s: String): String = s.lowercase()
+        .replace(Regex("[\p{P}\p{S}\s]+"), "")
+        .trim()
+
+    private fun versionFlags(s: String): Set<String> {
+        val low = s.lowercase()
+        return versionWords.filter { low.contains(it) }.toSet()
+    }
+
+    private fun artistTokens(s: String): Set<String> = s.lowercase()
+        .split(Regex("[、,，/&\\s]+"))
+        .map { it.trim() }
+        .filter { it.length >= 2 }
+        .toSet()
+
+    /** 标题相似度：完全相等优先，否则用字符二元组 Jaccard，避免「同名不同曲」瞎配 */
+    private fun titleSimilarity(a: String, b: String): Float {
+        val x = normalizeTitle(a)
+        val y = normalizeTitle(b)
+        if (x.isBlank() || y.isBlank()) return 0f
+        if (x == y) return 1f
+        if (x.contains(y) || y.contains(x)) {
+            return minOf(x.length, y.length).toFloat() / maxOf(x.length, y.length) * 0.9f
+        }
+        fun bigrams(s: String) = (0 until s.length - 1).map { s.substring(it, it + 2) }.toSet()
+        val bx = bigrams(x); val by = bigrams(y)
+        if (bx.isEmpty() || by.isEmpty()) return 0f
+        return (bx intersect by).size.toFloat() / (bx union by).size
+    }
+
+    private suspend fun searchCandidates(keyword: String, artist: String): List<Candidate> =
         withContext(Dispatchers.IO) {
-            try {
-                val clean = keyword
-                    .replace(Regex("\\s*[\\[(（][^\\])）]*[\\])）]\\s*"), " ")
-                    .replace(Regex("\\s+"), " ").trim()
-                if (clean.isBlank()) return@withContext "" to ""
-                val url = "$BASE/api/search/get/web?s=${URLEncoder.encode(clean, "UTF-8")}" +
-                        "&type=1&limit=10&offset=0"
-                val json = JSONObject(httpGet(url))
-                if (json.optInt("code", -1) != 200) return@withContext "" to ""
-                val arr = json.optJSONObject("result")?.optJSONArray("songs")
-                    ?: return@withContext "" to ""
-                var bestId = ""
-                var bestCover = ""
-                var bestScore = -1
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val name = o.optString("name", "")
-                    val singers = StringBuilder()
-                    o.optJSONArray("artists")?.let { a ->
-                        for (j in 0 until a.length()) singers.append(a.optJSONObject(j)?.optString("name", "")).append(" ")
-                    }
-                    // 歌名完全一致优先，其次歌手包含，最后取第一条
-                    val score = (if (name.equals(clean, true)) 100 else 0) +
-                        (if (artist.isNotBlank() && singers.contains(artist, true)) 30 else 0) +
-                        (10 - i)
-                    if (score > bestScore) {
-                        bestScore = score
-                        bestId = o.optLong("id", 0L).toString()
-                        val al = o.optJSONObject("album") ?: o.optJSONObject("al")
-                        val raw = al?.optString("picUrl", "")?.ifBlank { al.optString("img1v1Url", "") } ?: ""
-                        bestCover = if (raw.startsWith("http")) toHttps(raw)
-                        else picFromId(al?.optString("picId", "") ?: "")
+            val clean = keyword
+                .replace(Regex("\s*[\[(（][^\])）]*[\])）]\s*"), " ")
+                .replace(Regex("\s+"), " ").trim()
+            if (clean.isBlank()) return@withContext emptyList()
+            // 带上歌手一起搜，让官方排序先按相关性收敛
+            val q = if (artist.isNotBlank()) "$clean $artist" else clean
+            val url = "$BASE/api/search/get/web?s=${URLEncoder.encode(q, "UTF-8")}" +
+                    "&type=1&limit=15&offset=0"
+            val json = JSONObject(httpGet(url))
+            if (json.optInt("code", -1) != 200) return@withContext emptyList()
+            val arr = json.optJSONObject("result")?.optJSONArray("songs")
+                ?: return@withContext emptyList()
+            val out = mutableListOf<Candidate>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val singers = StringBuilder()
+                o.optJSONArray("artists")?.let { a ->
+                    for (j in 0 until a.length()) {
+                        singers.append(a.optJSONObject(j)?.optString("name", "")).append(" ")
                     }
                 }
-                if (bestId == "0") "" to bestCover else bestId to bestCover
-            } catch (e: Exception) {
-                Log.w(TAG, "按歌名匹配失败: ${e.message}")
-                "" to ""
+                val al = o.optJSONObject("album") ?: o.optJSONObject("al")
+                val raw = al?.optString("picUrl", "")?.ifBlank { al.optString("img1v1Url", "") } ?: ""
+                val cover = if (raw.startsWith("http")) toHttps(raw)
+                else picFromId(al?.optString("picId", "") ?: "")
+                out.add(
+                    Candidate(
+                        id = o.optLong("id", 0L).toString(),
+                        title = o.optString("name", ""),
+                        artists = singers.toString().trim(),
+                        cover = cover, rank = i
+                    )
+                )
             }
+            out
         }
+
+    /**
+     * 严格歌词匹配：标题相似度、歌手交集、版本标记互斥三重校验。
+     * 任何一项不达标就返回 null，宁可显示「暂无歌词」也不乱配。
+     */
+    suspend fun searchLyricMatch(keyword: String, artist: String = ""): LyricMatch? =
+        runCatching {
+            val wantedTokens = artistTokens(artist)
+            val wantedFlags = versionFlags(keyword)
+            var best: LyricMatch? = null
+            for (c in searchCandidates(keyword, artist)) {
+                val ts = titleSimilarity(keyword, c.title)
+                if (ts < 0.78f) continue
+                // 一方有 Live / 伴奏 / Remix 而另一方没有，直接排除
+                val flags = versionFlags(c.title)
+                if (wantedFlags != flags) continue
+                val gotTokens = artistTokens(c.artists)
+                val artistScore = when {
+                    wantedTokens.isEmpty() -> 0.72f
+                    (wantedTokens intersect gotTokens).isNotEmpty() -> 1f
+                    else -> 0f
+                }
+                if (artistScore == 0f) continue
+                val confidence = ts * 0.7f + artistScore * 0.3f
+                if (confidence < 0.75f) continue
+                if ((best?.confidence ?: 0f) < confidence) {
+                    best = LyricMatch(c.id, c.cover, c.title, c.artists, confidence)
+                }
+            }
+            best
+        }.onFailure { Log.w(TAG, "严格歌词匹配失败: ${it.message}") }.getOrNull()
+
+    /**
+     * 宽松封面匹配：封面错配的代价远低于歌词错配，所以只做标题相似度 + 排序兜底。
+     * 返回 (歌曲ID, 封面URL)。
+     */
+    suspend fun searchBestMatch(keyword: String, artist: String = ""): Pair<String, String> =
+        runCatching {
+            val list = searchCandidates(keyword, artist)
+            val wanted = versionFlags(keyword)
+            val scored = list.map { c ->
+                val ts = titleSimilarity(keyword, c.title)
+                val flagPenalty = if (wanted != versionFlags(c.title)) 0.25f else 0f
+                c to (ts - flagPenalty - c.rank * 0.005f)
+            }.filter { it.second >= 0.55f }.maxByOrNull { it.second }
+            val c = scored?.first
+            if (c == null || c.id == "0") "" to "" else c.id to c.cover
+        }.onFailure { Log.w(TAG, "按歌名匹配封面失败: ${it.message}") }.getOrDefault("" to "")
 
     /** 官方歌曲详情接口取封面，不再回退到第三方图片服务 */
     suspend fun fetchAlbumCover(songId: String, cookie: String = ""): String =

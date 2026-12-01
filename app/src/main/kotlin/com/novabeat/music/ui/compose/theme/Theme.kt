@@ -263,5 +263,10 @@ fun NovaBeatTheme(
         )
     }
 
-    MaterialTheme(colorScheme = animatedColorScheme(scheme), content = content)
+    MaterialTheme(
+        colorScheme = animatedColorScheme(scheme),
+        shapes = AppShapes,
+        typography = AppTypography,
+        content = content
+    )
 }
