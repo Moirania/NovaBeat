@@ -96,19 +96,19 @@ fun LibraryScreen(vm: NovaBeatViewModel, modifier: Modifier = Modifier) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 NovaBeatFilterChip("全部", vm.libraryFilter == LibraryFilter.ALL) {
-                    vm.setLibraryFilter(LibraryFilter.ALL)
+                    vm.updateLibraryFilter(LibraryFilter.ALL)
                 }
                 NovaBeatFilterChip("本地", vm.libraryFilter == LibraryFilter.LOCAL) {
-                    vm.setLibraryFilter(LibraryFilter.LOCAL)
+                    vm.updateLibraryFilter(LibraryFilter.LOCAL)
                 }
                 NovaBeatFilterChip("已下载", vm.libraryFilter == LibraryFilter.DOWNLOADED) {
-                    vm.setLibraryFilter(LibraryFilter.DOWNLOADED)
+                    vm.updateLibraryFilter(LibraryFilter.DOWNLOADED)
                 }
                 NovaBeatFilterChip("最近", vm.libraryFilter == LibraryFilter.RECENT) {
-                    vm.setLibraryFilter(LibraryFilter.RECENT)
+                    vm.updateLibraryFilter(LibraryFilter.RECENT)
                 }
                 NovaBeatFilterChip("队列", vm.libraryFilter == LibraryFilter.QUEUE) {
-                    vm.setLibraryFilter(LibraryFilter.QUEUE)
+                    vm.updateLibraryFilter(LibraryFilter.QUEUE)
                 }
             }
         }

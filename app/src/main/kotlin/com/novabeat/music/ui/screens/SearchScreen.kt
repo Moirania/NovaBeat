@@ -82,10 +82,10 @@ fun SearchScreen(vm: NovaBeatViewModel, modifier: Modifier = Modifier) {
 
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NovaBeatFilterChip("全部", vm.selectedSource == null) { vm.setSelectedSource(null) }
+                NovaBeatFilterChip("全部", vm.selectedSource == null) { vm.updateSelectedSource(null) }
                 MusicSource.entries.filter { it != MusicSource.LOCAL }.forEach { source ->
                     NovaBeatFilterChip(source.short, vm.selectedSource == source) {
-                        vm.setSelectedSource(source)
+                        vm.updateSelectedSource(source)
                     }
                 }
             }

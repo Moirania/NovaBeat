@@ -209,7 +209,7 @@ fun PlayerScreen(vm: NovaBeatViewModel, modifier: Modifier = Modifier) {
                             DropdownMenuItem(
                                 text = { Text("%.2f×".format(value)) },
                                 onClick = {
-                                    vm.setSpeed(value)
+                                    vm.updateSpeed(value)
                                     speedMenuOpen = false
                                 },
                             )
@@ -229,7 +229,7 @@ fun PlayerScreen(vm: NovaBeatViewModel, modifier: Modifier = Modifier) {
                         RepeatMode.ALL -> "循环：列表"
                     },
                     onClick = {
-                        vm.setRepeatMode(
+                        vm.updateRepeatMode(
                             when (vm.repeatMode) {
                                 RepeatMode.OFF -> RepeatMode.ALL
                                 RepeatMode.ALL -> RepeatMode.ONE

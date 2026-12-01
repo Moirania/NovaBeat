@@ -188,31 +188,31 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     fun clearInfo() { infoText = null }
 
     // ---------- 设置 ----------
-    fun setThemeMode(value: ThemeMode) {
+    fun updateThemeMode(value: ThemeMode) {
         themeMode = value
         prefs.edit().putString("theme", value.name).apply()
     }
-    fun setReduceMotionByUser(value: Boolean) {
+    fun updateReduceMotionByUser(value: Boolean) {
         reduceMotionByUser = value
         prefs.edit().putBoolean("reduce_motion", value).apply()
     }
     fun toggleGridView() { gridView = !gridView }
-    fun setLibraryFilter(value: LibraryFilter) { libraryFilter = value }
+    fun updateLibraryFilter(value: LibraryFilter) { libraryFilter = value }
     fun toggleLyrics() { showLyrics = !showLyrics }
-    fun setNeteaseCookie(value: String) {
+    fun updateNeteaseCookie(value: String) {
         neteaseCookie = value.trim()
         prefs.edit().putString("netease_cookie", neteaseCookie).apply()
     }
-    fun setBiliCookie(value: String) {
+    fun updateBiliCookie(value: String) {
         biliCookie = value.trim()
         prefs.edit().putString("bili_cookie", biliCookie).apply()
     }
-    fun setBackupBase(value: String) {
+    fun updateBackupBase(value: String) {
         backupBase = value.trim().ifBlank { BackupMusicApiService.DEFAULT_BASE }
         prefs.edit().putString("backup_base", backupBase).apply()
     }
-    fun setBackupPlatform(value: BackupMusicApiService.Platform) { backupPlatform = value }
-    fun setSelectedSource(value: MusicSource?) { selectedSource = value }
+    fun updateBackupPlatform(value: BackupMusicApiService.Platform) { backupPlatform = value }
+    fun updateSelectedSource(value: MusicSource?) { selectedSource = value }
 
     // ---------- 搜索 ----------
     fun updateQuery(value: String) { query = value }
@@ -324,11 +324,11 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         service?.seekTo((base + deltaMs).coerceAtLeast(0))
         previewPositionMs = null
     }
-    fun setSpeed(value: Float) {
+    fun updateSpeed(value: Float) {
         speed = value
         service?.setPlaybackSpeed(value)
     }
-    fun setRepeatMode(value: RepeatMode) {
+    fun updateRepeatMode(value: RepeatMode) {
         repeatMode = value
         service?.setRepeatMode(value)
     }

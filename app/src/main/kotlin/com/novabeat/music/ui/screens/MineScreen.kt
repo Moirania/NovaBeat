@@ -58,7 +58,7 @@ fun MineScreen(vm: NovaBeatViewModel, modifier: Modifier = Modifier) {
                 label = "网易云 Cookie（可选）",
                 value = vm.neteaseCookie,
                 hint = "仅保存在本机，用于提高可用率；不内置任何账号",
-                onValueChange = { vm.setNeteaseCookie(it) },
+                onValueChange = { vm.updateNeteaseCookie(it) },
             )
         }
         item {
@@ -66,7 +66,7 @@ fun MineScreen(vm: NovaBeatViewModel, modifier: Modifier = Modifier) {
                 label = "哔哩哔哩 SESSDATA（可选）",
                 value = vm.biliCookie,
                 hint = "填写后可获取更高码率音频流",
-                onValueChange = { vm.setBiliCookie(it) },
+                onValueChange = { vm.updateBiliCookie(it) },
             )
         }
         item {
@@ -74,7 +74,7 @@ fun MineScreen(vm: NovaBeatViewModel, modifier: Modifier = Modifier) {
                 label = "备用音源接口地址",
                 value = vm.backupBase,
                 hint = "默认 http://qqfun.cn/api/",
-                onValueChange = { vm.setBackupBase(it) },
+                onValueChange = { vm.updateBackupBase(it) },
             )
         }
         item { BackupPlatformRow(vm) }
@@ -88,9 +88,9 @@ fun MineScreen(vm: NovaBeatViewModel, modifier: Modifier = Modifier) {
         }
 
         item { GroupTitle("外观") }
-        item { ThemeChoice("跟随系统", vm.themeMode == ThemeMode.SYSTEM) { vm.setThemeMode(ThemeMode.SYSTEM) } }
-        item { ThemeChoice("深色", vm.themeMode == ThemeMode.DARK) { vm.setThemeMode(ThemeMode.DARK) } }
-        item { ThemeChoice("浅色", vm.themeMode == ThemeMode.LIGHT) { vm.setThemeMode(ThemeMode.LIGHT) } }
+        item { ThemeChoice("跟随系统", vm.themeMode == ThemeMode.SYSTEM) { vm.updateThemeMode(ThemeMode.SYSTEM) } }
+        item { ThemeChoice("深色", vm.themeMode == ThemeMode.DARK) { vm.updateThemeMode(ThemeMode.DARK) } }
+        item { ThemeChoice("浅色", vm.themeMode == ThemeMode.LIGHT) { vm.updateThemeMode(ThemeMode.LIGHT) } }
 
         item { GroupTitle("动效") }
         item {
@@ -98,7 +98,7 @@ fun MineScreen(vm: NovaBeatViewModel, modifier: Modifier = Modifier) {
                 title = "减弱动态效果",
                 summary = "开启后非必要动画退化为即时状态切换",
                 checked = vm.reduceMotionByUser,
-                onCheckedChange = { vm.setReduceMotionByUser(it) },
+                onCheckedChange = { vm.updateReduceMotionByUser(it) },
             )
         }
 
@@ -150,7 +150,7 @@ private fun BackupPlatformRow(vm: NovaBeatViewModel) {
                 DropdownMenuItem(
                     text = { Text(platform.label) },
                     onClick = {
-                        vm.setBackupPlatform(platform)
+                        vm.updateBackupPlatform(platform)
                         expanded = false
                     },
                 )

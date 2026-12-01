@@ -213,12 +213,12 @@ private fun SourceRow(vm: NovaBeatViewModel) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             NovaBeatFilterChip("全部", vm.selectedSource == null) {
-                vm.setSelectedSource(null)
+                vm.updateSelectedSource(null)
             }
         }
         items(MusicSource.entries.filter { it != MusicSource.LOCAL }) { source ->
             NovaBeatFilterChip(source.short, vm.selectedSource == source) {
-                vm.setSelectedSource(source)
+                vm.updateSelectedSource(source)
             }
         }
     }
