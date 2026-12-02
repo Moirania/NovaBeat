@@ -23,7 +23,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Prepare Android SDK 36
+      - name: Prepare Android SDK 37
         run: |
           set +e
           SDKROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
@@ -33,11 +33,11 @@ jobs:
           if [ -n "$SM" ]; then
             export PATH="$(dirname "$SM"):$PATH"
             yes | "$SM" --licenses > /dev/null 2>&1
-            "$SM" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" 2>&1 | tail -30
+            "$SM" --install "platform-tools" "platforms;android-37" "build-tools;36.0.0" 2>&1 | tail -30
             echo "install rc=${PIPESTATUS[0]}"
           fi
           echo "=== available 37 platforms ==="
-          "$SM" --list 2>/dev/null | grep -E 'platforms;android-36|build-tools;36' | head -20
+          "$SM" --list 2>/dev/null | grep -E 'platforms;android-37|build-tools;36' | head -20
 
       - name: Build debug APK
         run: |

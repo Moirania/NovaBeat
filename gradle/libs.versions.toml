@@ -1,7 +1,7 @@
 [versions]
-agp = "8.13.0"
+agp = "9.1.1"
 kotlin = "2.2.20"
-composeBom = "2026.09.00"
+composeBom = "2026.11.01"
 material3 = "1.5.0"
 iconsCore = "1.7.8"
 coreKtx = "1.17.0"
