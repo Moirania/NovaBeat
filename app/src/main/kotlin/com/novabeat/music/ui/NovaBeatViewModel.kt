@@ -41,7 +41,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     private val podcastRepo = graph.podcast
     private val library = graph.library
     private val settingsStore = graph.settings
-    private val downloads = graph.downloads
+    private val downloadManager = graph.downloads
 
     private var service: PlaybackService? = null
     private var bound = false
@@ -355,7 +355,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             return@launch
         }
         val key = "song_${track.id.hashCode()}"
-        val r = downloads.download(urls.first(), key) { downloadProgress = it }
+        val r = downloadManager.download(urls.first(), key) { downloadProgress = it }
         r.fold(
             onSuccess = { path ->
                 val cover = if (track.coverUrl.isBlank()) runCatching { music.cover(track, s) }.getOrDefault("") else track.coverUrl
@@ -369,7 +369,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun removeTrackDownload(track: Track) = viewModelScope.launch {
-        downloads.delete("song_${track.id.hashCode()}")
+        downloadManager.delete("song_${track.id.hashCode()}")
         library.removeTrackDownload(track.id)
         downloadedTracks = library.downloadedTracks()
         snack = "已删除下载"

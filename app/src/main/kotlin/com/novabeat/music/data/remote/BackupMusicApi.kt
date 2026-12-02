@@ -53,8 +53,7 @@ class BackupMusicApi {
 
     private fun urlFrom(raw: String): String {
         val t = raw.trim()
-        if (t.startsWith("http") || t.startsWith("//")) return normalize(t.substringBefore('
-').trim())
+        if (t.startsWith("http") || t.startsWith("//")) return normalize(t.lineSequence().first().trim())
         return runCatching { pickUrl(JSONObject(t)) }.getOrDefault("")
     }
 
