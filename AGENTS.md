@@ -33,7 +33,8 @@ NovaBeat 27.0.0 为音乐与播客融合的 Android 应用，从零重写，使�
 | 分类方块配色 | 语义角色色收在主题层，具体 hue 为产品决策。 |
 | 十套预设与自定义 HEX | 由种子色经 HSL 派生成对语义角色，非官方 HCT 生成器；切换做 420ms 角色插值。产品决策。 |
 | 备用音源三平台 | 用户自选 qq / wy / kg，主源失败时按曲名轮询兜底。产品决策。 |
-| 歌曲下载与歌单加歌 | 下载直链到应用私有目录，歌单用 Room 记录 trackIds。产品决策。 |
+| 歌曲下载与歌单加歌 | 下载直链到公共音乐目录，歌单用 Room 记录 trackIds。产品决策。 |
+| 应用图标 | 猫羽雫用户原图生成 adaptive / monochrome / legacy 五档位图。产品决策。 |
 | 导航断点与内容最大宽度 | 600dp 切 NavigationRail，宽屏内容限宽 900dp。设计决策，非 M3 规范值。 |
 
 ## 工程约束
@@ -41,10 +42,14 @@ NovaBeat 27.0.0 为音乐与播客融合的 Android 应用，从零重写，使�
 - 工具链：AGP 9.1.1、Gradle 9.3.1、JDK 17、compileSdk 37、material3 1.5.0、Compose BOM 2026.11.01、KSP 2.2.10-2.0.2。AGP 9 内置 Kotlin，不要重新添加 `org.jetbrains.kotlin.android` 插件。
 - `android.disallowKotlinSourceSets=false` 是为 KSP 生成源集与 AGP 9 内置 Kotlin 共存而设的实验开关，见 `gradle.properties`。
 - 固定签名 `app/novabeat-debug.jks` 不得更换，否则用户无法覆盖安装。
-- 工作流产物只走 Actions artifacts，权限 `contents: read`，不要把 APK 提交进分支。
+- 工作流产物只走 Actions artifacts，权限 `contents: read`，不要把 APK 提交进分支。release 构建启用 R8，`proguard-rules.pro` 里的 model / Room / Service / Activity keep 规则不得删。
 - 27.1.0 起不再内置示例曲目、节目与单集。`SampleData` 只保留分类与真实搜索建议词；空状态必须给出可执行的引导动作，不得用虚构网络结果填充。
-- 加载类状态必须使用动态指示组件，系统开启「移除动画」时退化为静态。
+- 加载类状态使用四块圆角形状错相 morph 的 CookieLoadingGlyph，系统开启「移除动画」时退化为静态四宫格；不得退回静态音波柱。
+- 搜索结果逐行做容器展开动画（缩放 + 上滑 + 淡入、错相延迟），并保持 LazyColumn 的 item 回收。
 - 搜索页只保留一组音源 chips，备用平台选择收进设置；输入关键词时必须显示可点可删的搜索历史。
-- 播放页歌词与封面并排，禁止把歌词整块堆在封面下方；音量与输出设备按钮必须接真实行为，不得只弹占位提示。
+- 播放页歌词与封面并排，禁止把歌词整块堆在封面下方；主视觉区必须 `weight(1f)` 吃掉剩余高度、控制条贴底，尺寸按 maxWidth / maxHeight 推导；音乐播放页必须有倍速入口。音量与输出设备按钮必须接真实行为，不得只弹占位提示。
+- 搜索历史 chip 用 WrapRow 按内容宽度自动折行，不得固定宽度或横向裁切。
+- 歌曲下载必须写公共「音乐/NovaBeat」（MediaStore），不得只放应用私有目录；删除时同步删文件。
 - 昵称编辑必须本地暂存 + 明确保存，不得逐字写 DataStore 打断输入。
+- 播放链接解析必须并行取首个非空结果并设总超时预算，已解析直链本次启动内缓存；播放器显式调用 `play()`，http 地址给 http/https 双候选自动回退。
 - 在线接口只使用官方或用户明确提供的地址，并在文档中写明来源与使用限制。
