@@ -8,8 +8,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
-
-enum class ThemeMode { SYSTEM, LIGHT, DARK }
+import com.novabeat.music.core.model.ThemeMode
 
 /**
  * Material 3 Expressive 主题入口。

@@ -1,0 +1,47 @@
+package com.novabeat.music.data.remote
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+object Http {
+    const val UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+
+    fun https(url: String): String =
+        if (url.startsWith("http://") && !url.contains("qqfun.cn")) "https://" + url.removePrefix("http://") else url
+
+    suspend fun get(
+        urlStr: String,
+        headers: Map<String, String> = emptyMap(),
+        postBody: String? = null,
+    ): String = withContext(Dispatchers.IO) {
+        val conn = URL(urlStr).openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = if (postBody == null) "GET" else "POST"
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 20_000
+            conn.setRequestProperty("User-Agent", UA)
+            conn.setRequestProperty("Accept", "application/json, text/plain, */*")
+            headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+            if (postBody != null) {
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                conn.outputStream.use { it.write(postBody.toByteArray(Charsets.UTF_8)) }
+            }
+            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+            stream?.let { BufferedReader(InputStreamReader(it)).use { r -> r.readText() } }.orEmpty()
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    suspend fun getJson(url: String, headers: Map<String, String> = emptyMap(), postBody: String? = null): JSONObject =
+        runCatching { JSONObject(get(url, headers, postBody)) }.getOrDefault(JSONObject())
+
+    fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
+}

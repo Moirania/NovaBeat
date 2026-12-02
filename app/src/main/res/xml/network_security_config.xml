@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- 备用音源为用户提供的 HTTP 明文接口；其余链接在客户端统一升级 HTTPS。 -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">qqfun.cn</domain>
+    </domain-config>
+</network-security-config>
