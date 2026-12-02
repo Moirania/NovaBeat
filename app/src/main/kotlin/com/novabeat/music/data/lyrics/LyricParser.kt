@@ -27,11 +27,14 @@ object LyricParser {
     fun parse(raw: String, durationMs: Long = 0L): LyricDocument {
         if (raw.isBlank()) return LyricDocument(LyricFormat.PLAIN, emptyList(), raw)
         val t = raw.trimStart()
+        val isTtml = t.startsWith("<") && (t.contains("<tt", true) || t.contains("xmlns", true))
+        // 非 TTML 一律先清洗正文里的全角括号音译块，再进入 LRC / 纯文本解析。
+        // 放在入口而不是各行，是为了让 LyricDocument.raw 与复制、保存的歌词一致。
+        val text = if (isTtml) raw else LyricSanitizer.clean(raw)
         return when {
-            t.startsWith("<") && (t.contains("<tt", true) || t.contains("xmlns", true)) ->
-                runCatching { parseTtml(raw) }.getOrElse { parseLrc(raw) }
-            Regex("""\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]""").containsMatchIn(raw) -> parseLrc(raw)
-            else -> parsePlain(raw, durationMs)
+            isTtml -> runCatching { parseTtml(raw) }.getOrElse { parseLrc(LyricSanitizer.clean(raw)) }
+            Regex("""\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]""").containsMatchIn(text) -> parseLrc(text)
+            else -> parsePlain(text, durationMs)
         }
     }
 

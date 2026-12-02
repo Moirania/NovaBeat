@@ -65,6 +65,7 @@ NovaBeat 为音乐与播客融合的 Android 应用，从零重写，使用 Mate
 - 进度条外观（胶囊 / 波浪 / 细线 / 波形柱）是产品自定义表达，几何数值必须标注为设计决策（非 M3 规范值）；所有样式都只在松手时 seek 一次，禁止每帧触发播放器。
 - 波浪不是静态图形：相位由 `withFrameNanos` 驱动，且**只在 WAVE 样式 + 正在播放 + 未减弱动效时运行**；暂停、切样式、减弱动效立即停止并归零，禁止常驻 `rememberInfiniteTransition` 空转。进度变化用短 tween 平滑跟随，样式切换用 AnimatedContent 淡入淡出，减弱动效下退化为即时状态。
 - 自定义音源：应用**不内置**任何未经验证的第三方接口。地址、字段映射、数组路径与 Referer 全部来自用户导入的配置 JSON；请求由本机直接发出。导入本机音频必须 `takePersistableUriPermission`，并把 `content://` 存进 Room，不能只依赖一次性授权。
+- 导入 LRC 必须经 `LyricSanitizer.clean()`：删除正文里「块内不含汉字与假名、含拉丁字母」的全角括号块（`【…】` / `〖…〗`），例如 `若花怨蝶 你会怨着谁【RUO HUA YUAN DIE …】`。只删这类拉丁音译块，`【副歌】`、`【かんじ】` 保留；**半角 `[...]` 一律不动**（LRC 时间标签、逐字时间戳、手写振假名都依赖它）；含 XML 标签的行原样跳过。清洗发生在 `LyricParser.parse()` 入口与 `importLyric()`，保证显示、`LyricDocument.raw`、复制、保存、手动标注编辑器读到同一份文本。这是客户端文本规则，不是歌词格式规范，标注为设计决策。
 - 歌词显示层必须以 `LyricSegment` / `LyricLine` 的音节结构为准，禁止退回「整行 String」。解析统一走 `LyricParser`：LRC、增强 LRC 词级时间戳、TTML（`<p begin/end>`、`<span begin/end>`、`tts:ruby` 四层 container/base/textContainer/text、`itunes:key` 翻译轨与音译轨）都要支持。
 - 振假名按 JLREQ 单字行间注规则排版：注文在基文上方居中、单元宽取 max(基文, 注文)、注文不跨相邻基字、只能在单元之间折行；`RubyText` 用自定义 `Layout` 实现，不得用普通 FlowRow 冒充。
 - 罗马音只做机械转写：优先 TTML 音译轨，其次把 Ruby 假名按修订 Hepburn 映射；**禁止**声称能自动推断汉字读音或做日文形态分析。

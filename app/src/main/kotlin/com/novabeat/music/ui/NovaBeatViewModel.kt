@@ -266,10 +266,15 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     /** 导入 LRC / TTML / 纯文本歌词文件，按当前曲目覆盖。 */
     fun importLyric(trackId: String, text: String, name: String = "") = viewModelScope.launch {
         if (text.isBlank()) { snack = "文件是空的，没有导入"; return@launch }
-        val doc = LyricParser.parse(text)
-        library.saveLyricOverride(trackId, text)
-        lyrics = text
-        snack = "已导入 ${if (name.isNotBlank()) name else doc.format.name} 歌词，共 ${doc.lines.size} 行"
+        // 导入即清洗：显示、复制全部、保存文件、手动标注编辑器读到的都是同一份干净文本。
+        val cleaned = com.novabeat.music.data.lyrics.LyricSanitizer.clean(text)
+        val doc = LyricParser.parse(cleaned)
+        library.saveLyricOverride(trackId, cleaned)
+        lyrics = cleaned
+        val removed = text.length - cleaned.length
+        snack = if (removed > 0)
+            "已导入 ${if (name.isNotBlank()) name else doc.format.name} 歌词，共 ${doc.lines.size} 行；已过滤 $removed 字多余音译"
+        else "已导入 ${if (name.isNotBlank()) name else doc.format.name} 歌词，共 ${doc.lines.size} 行"
     }
 
     /** 把文本复制到系统剪贴板。 */

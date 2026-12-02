@@ -255,7 +255,7 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
                     color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
             }
             item {
-                Text("播放页「更多」可导入 .lrc / .ttml 文件、复制或保存歌词、导入封面。"
+                Text("导入 LRC 时会自动过滤正文里的【拼音 / 罗马音】块，避免与逐行拉丁音译重复；「副歌」等中文标注保留。播放页「更多」可导入 .lrc / .ttml 文件、复制或保存歌词、导入封面。"
                     + "TTML 支持行级与逐字时间、tts:ruby 四层注音、翻译轨与音译轨。"
                     + "手写注音写法：漢字(かんじ)、漢字《かんじ》、漢字[かんじ]、漢字{かんじ}；"
                     + "假名由你自己写，应用只负责排版，不做自动注音。",
@@ -387,7 +387,7 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
                     Text("支持作者", modifier = Modifier.weight(1f))
                 }
             }
-            item { Text("NovaBeat 27.7.0 · Material 3 Expressive",
+            item { Text("NovaBeat 26.5.20-Alpha.20261203.0 · Material 3 Expressive",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             item { Spacer(Modifier.height(24.dp)) }
         }
