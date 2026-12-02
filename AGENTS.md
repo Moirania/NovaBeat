@@ -1,43 +1,42 @@
-# 执行契约
+# AGENTS.md
 
-本仓库的界面工作按 `hamen/material-3-skill` 与 `skydashnet/material-design-3-ui-skill` 的决策系统执行，不按「看起来像 Material」的印象执行。两者与当前官方 Material 3 规范冲突时，官方规范胜出。
+本文件供在本仓库中工作的 AI 编码助手与贡献者阅读。
 
-## 决策顺序
+## 项目定位
 
-任务 → 信息架构 → 自适应结构 → 语义 token → 组件语义 → 状态 → 无障碍 → 动效 → 表达 → 验证。样式不是第一步。
+NovaBeat 27.0.0 为音乐与播客融合的 Android 应用，从零重写，使用 Material 3 Expressive 设计体系。所有界面代码位于 `app/src/main/kotlin/com/novabeat/music/ui/`。
 
-## 硬约束
+## Material 3 Expressive 来源契约
 
-- 字面色值、字号、圆角、间距、动效时长只允许出现在 `core/theme`；屏幕只引用语义角色
-- 组件按行为选择：FilterChip 筛选、NavigationBar / NavigationRail 导航、IconButton 动作、ListItem 连续列表、Switch 独立开关、RadioButton 互斥单选、下拉菜单倍速
-- 内容类型切换不是顶层导航
-- 逐行卡片、滥用胶囊、装饰性常驻动画、阴影表层级一律不用
-- 表达只改善层级、可用性、识别度或情绪清晰度，且重要时刻强、常规内容静
-- 所有可点击元素不小于 48dp，icon-only 控件必须有可访问名称
-- 状态不只靠颜色表达；错误状态必须带可执行恢复动作
-- 减弱动效开启时，非必要动画退化为即时状态切换
-- 宽度变大必须增加上下文或效率，不能只是放大的手机屏
-- 不引入实验性 Expressive API；自定义实现必须继承主题角色、状态与无障碍语义
+设计数值与组件语义以以下两份公开技能包的参考文件为准：
 
-## 性能约束
+- `mfskys/M3E-Skills`（Apache-2.0）：版本基线、1.5.0 线 API 签名、Compose 代码模式、48 色角色、8 档形状、15 基线加 15 强调排版模板。
+- `abhixv/google-m3-expressive-design-skill`（MIT）：十级圆角量表、弹簧阻尼与刚度、强调排版、对比度、动效物理、组件 dp 几何与七类表达策略。
 
-- 进度独立流，不并入主 UI 状态
-- 无限动画只在「正在播放 + 用户选择动效 + 系统未减弱动效」同时成立时创建
-- 文字稿只给当前行与相邻行建立动画对象
-- 列表与网格使用稳定 key
-- 切集取消上一集未完成的请求
+规则：
 
-## 仓库约束
+1. 写或审查任何 Material 界面前，先查对应参考文件。不得凭记忆陈述类型尺度、圆角、弹簧参数、dp 几何或颜色角色值。
+2. 组件按行为选择，不按外形选择。筛选是 FilterChip，导航是 NavigationBar 或 ShortNavigationBar，倍速是下拉菜单，动作是 IconButton。
+3. 表达需改善层级、可用性、识别或情绪清晰度。首屏主区、封面容器与播放按钮可强表达；列表与设置保持冷静。
+4. 颜色只取成对语义角色，不写死屏幕色值。形状遵循嵌套 inner = outer − padding。空间变化用 spatial 弹簧，颜色与透明度用 effects 弹簧。
+5. 无障碍是发布条件：48dp 触控区、可访问名称、对比度、sp 字号、减弱动效、状态不单靠颜色表达。
+6. 规范未发布的数值、布局断点与工程取舍，一律标注「设计决策，非 M3 规范」，不得混同为规范值。当前官方规范与本仓库或参考文件冲突时，以官方规范为准。
 
-- 不新建仓库，沿用 `Moirania/NovaBeat`
-- 沿用 `applicationId` 与仓库内固定签名，保证覆盖安装
-- CI 产物走 Actions artifacts，不回写 git 分支；工作流权限 `contents: read`
-- 不承诺「无任何 Bug」；每阶段出可安装产物，靠实机反馈收敛
+## 本版本的设计决策清单
 
-## 文档
+| 决策 | 说明 |
+| --- | --- |
+| 自适应断点 | 用 `LocalConfiguration.screenWidthDp` 分三档，未引入 `NavigationSuiteScaffold`，以降低工具链风险。非 M3 规范值。 |
+| 持久化模型 | Room 用一张 `local_records` 通用记录表按 kind 分区，而非每领域一套 Entity。非 M3 规范内容。 |
+| 依赖注入 | 手动 `AppGraph` 容器，未接入 Hilt。非 M3 规范内容。 |
+| 首页卡片尺寸 | 140dp 推荐卡、132dp 歌单卡等为产品决策，非 M3 规范值。 |
+| 分类方块配色 | 语义角色色收在主题层，具体 hue 为产品决策。 |
 
-- `docs/第一阶段交付说明.md`：本版范围、口径与验证边界
-- `docs/音源与播放现状说明.md`：四音源链路与已知限制
-- `docs/图标设计说明.md`：启动图标候选与技术口径
-- `docs/M3十类合规预检.md`：十类审计的通过条件与当前状态
-- `docs/releases/`：各版本发布说明
+## 工程约束
+
+- 工具链：AGP 9.1.1、Gradle 9.3.1、JDK 17、compileSdk 37、material3 1.5.0、Compose BOM 2026.11.01、KSP 2.2.10-2.0.2。AGP 9 内置 Kotlin，不要重新添加 `org.jetbrains.kotlin.android` 插件。
+- `android.disallowKotlinSourceSets=false` 是为 KSP 生成源集与 AGP 9 内置 Kotlin 共存而设的实验开关，见 `gradle.properties`。
+- 固定签名 `app/novabeat-debug.jks` 不得更换，否则用户无法覆盖安装。
+- 工作流产物只走 Actions artifacts，权限 `contents: read`，不要把 APK 提交进分支。
+- 示例数据必须带 `sample = true` 并在界面标注「示例」。没有真实接口时不得虚构网络结果。
+- 在线接口只使用官方或用户明确提供的地址，并在文档中写明来源与使用限制。

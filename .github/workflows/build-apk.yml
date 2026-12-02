@@ -78,9 +78,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout --orphan ci-log
+          cp app/build/outputs/apk/debug/*.apk /tmp/novabeat.apk 2>/dev/null || true
           find . -mindepth 1 -maxdepth 1 ! -name '.git' ! -name 'build-output.log' -exec rm -rf {} +
-          git add -f build-output.log
-          git commit -m "ci: build log" || true
+          cp /tmp/novabeat.apk ./NovaBeat.apk 2>/dev/null || true
+          git add -f build-output.log NovaBeat.apk 2>/dev/null || git add -f build-output.log
+          git commit -m "ci: log and apk" || true
           git push --force origin ci-log
 
       - name: Upload APK artifact
