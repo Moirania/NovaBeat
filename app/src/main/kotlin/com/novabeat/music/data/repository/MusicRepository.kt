@@ -6,10 +6,12 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.os.Build
 import android.provider.MediaStore
+import com.novabeat.music.core.model.CustomSource
 import com.novabeat.music.core.model.MusicSource
 import com.novabeat.music.core.model.Track
 import com.novabeat.music.data.remote.BackupMusicApi
 import com.novabeat.music.data.remote.BilibiliApi
+import com.novabeat.music.data.remote.CustomSourceApi
 import com.novabeat.music.data.remote.Http
 import com.novabeat.music.data.remote.NeteaseApi
 import com.novabeat.music.data.settings.UserSettings
@@ -24,6 +26,22 @@ class MusicRepository(
     private val bilibili: BilibiliApi,
     private val backup: BackupMusicApi,
 ) {
+    private val customApi = CustomSourceApi()
+
+    suspend fun searchCustom(sources: List<CustomSource>, keyword: String): List<Track> = withContext(Dispatchers.IO) {
+        sources.flatMap { runCatching { customApi.search(it, keyword) }.getOrDefault(emptyList()) }
+            .distinctBy { it.id }
+    }
+
+    suspend fun resolveCustom(track: Track, sources: List<CustomSource>): List<String> = withContext(Dispatchers.IO) {
+        if (track.url.startsWith("http")) return@withContext listOf(track.url)
+        val parts = track.id.removePrefix("custom|").split("|")
+        if (parts.size < 2) return@withContext emptyList()
+        val src = sources.firstOrNull { it.id == parts[0] } ?: return@withContext emptyList()
+        listOfNotNull(runCatching { customApi.resolve(src, parts.drop(1).joinToString("|")) }.getOrNull()
+            ?.takeIf { it.isNotBlank() })
+    }
+
     private fun cleanTitle(title: String): String = title
         .substringBefore("(").substringBefore("（")
         .substringBefore("[").substringBefore("【").trim()
@@ -35,6 +53,7 @@ class MusicRepository(
                 MusicSource.NETEASE -> netease.search(keyword, s.neteaseCookie)
                 MusicSource.BILIBILI -> bilibili.search(keyword, s.biliCookie)
                 MusicSource.BACKUP -> backup.search(keyword, s.backupPlatform, s.backupBase)
+                MusicSource.CUSTOM -> emptyList() // 由 ViewModel 用已导入的配置单独检索
                 null -> {
                     val n = async { netease.search(keyword, s.neteaseCookie) }
                     val b = async { bilibili.search(keyword, s.biliCookie) }
@@ -56,6 +75,7 @@ class MusicRepository(
                 backup.resolveByTrackId(track.id, s.backupBase).takeIf { it.isNotBlank() }
             )
             MusicSource.LOCAL -> listOf(track.url)
+            MusicSource.CUSTOM -> emptyList() // 由 ViewModel 传入配置后调用 resolveCustom
         }.map { Http.playable(it) }.filter { it.isNotBlank() }
     }
 

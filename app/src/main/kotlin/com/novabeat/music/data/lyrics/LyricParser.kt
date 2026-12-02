@@ -164,7 +164,7 @@ object LyricParser {
                                     val segs = if (lineSegs.isEmpty() && text.isNotEmpty())
                                         listOf(LyricSegment(text, lineStart, lineEnd, parseInlineRuby(text)))
                                     else lineSegs.toList()
-                                    lines += LyricLine(lineStart, lineEnd, segs)
+                                    lines += LyricLine(lineStart, lineEnd, segs, key = lineKey)
                                 }
                                 inP = false
                             }
@@ -178,7 +178,10 @@ object LyricParser {
         // 按时间稳定排序；辅助轨按 key 归并，key 缺失时按顺序对齐。
         val sorted = lines.sortedBy { it.startMs }
         val byKey = LinkedHashMap<String, Int>()
-        sorted.forEachIndexed { i, l -> if (l.startMs >= 0) byKey["L${i + 1}"] = i }
+        sorted.forEachIndexed { i, l ->
+            if (l.key.isNotBlank()) byKey[l.key] = i
+            byKey.putIfAbsent("L${i + 1}", i)
+        }
         val result = sorted.toMutableList()
         aux.forEach { (key, v) ->
             val idx = byKey[key] ?: return@forEach
@@ -188,13 +191,17 @@ object LyricParser {
                 romaji = if (v.second) v.first else l.romaji,
             )
         }
-        // 没有音译轨时，从 Ruby 假名机械转写罗马音。
+        // 没有音译轨时，逐行生成拉丁音译：有 Ruby 注音优先用假名，否则用行正文。
+        // 中文行得到拼音，日文行得到罗马字；绝不把原文当成「音译」再显示一遍。
         for (i in result.indices) {
             val l = result[i]
-            if (l.romaji.isBlank() && l.segments.any { it.ruby.isNotEmpty() }) {
-                result[i] = l.copy(romaji = toRomaji(l.segments.joinToString("") { s ->
-                    s.ruby.joinToString("") { it.text }.ifBlank { s.text }
-                }))
+            if (l.romaji.isBlank()) {
+                val src = if (l.segments.any { it.ruby.isNotEmpty() })
+                    l.segments.joinToString("") { sg ->
+                        sg.ruby.joinToString("") { it.text }.ifBlank { sg.text }
+                    }
+                else l.plainText
+                result[i] = l.copy(romaji = toLatinTranslit(src))
             }
         }
         return LyricDocument(LyricFormat.TTML, result, raw)
@@ -224,9 +231,10 @@ object LyricParser {
         val lines = sorted.mapIndexed { i, (start, body) ->
             val end = sorted.getOrNull(i + 1)?.first ?: (start + 4000L)
             val segs = parseWordTiming(body, start, end)
-            LyricLine(start, end, segs, romaji = runCatching {
-                toRomaji(segs.joinToString("") { it.ruby.joinToString("") { r -> r.text }.ifBlank { it.text } })
-            }.getOrDefault(""))
+            val src = if (segs.any { it.ruby.isNotEmpty() })
+                segs.joinToString("") { sg -> sg.ruby.joinToString("") { r -> r.text }.ifBlank { sg.text } }
+            else body
+            LyricLine(start, end, segs, romaji = runCatching { toLatinTranslit(src) }.getOrDefault(""))
         }
         return LyricDocument(LyricFormat.LRC, lines, raw)
     }
@@ -265,7 +273,8 @@ object LyricParser {
             LyricFormat.PLAIN,
             rows.mapIndexed { i, text ->
                 LyricLine(i * step, (i + 1) * step,
-                    listOf(LyricSegment(text, i * step, (i + 1) * step, parseInlineRuby(text))))
+                    listOf(LyricSegment(text, i * step, (i + 1) * step, parseInlineRuby(text))),
+                    romaji = runCatching { toLatinTranslit(text) }.getOrDefault(""))
             },
             raw,
         )

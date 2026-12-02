@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.content.ServiceConnection
 import android.os.IBinder
 import androidx.compose.runtime.getValue
@@ -14,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.novabeat.music.core.model.CustomSource
 import com.novabeat.music.core.model.Destination
 import com.novabeat.music.core.model.LyricAlign
 import com.novabeat.music.core.model.LyricAnimation
@@ -23,12 +25,14 @@ import com.novabeat.music.core.model.MusicSource
 import com.novabeat.music.core.model.Playlist
 import com.novabeat.music.core.model.Podcast
 import com.novabeat.music.core.model.RepeatMode
+import com.novabeat.music.core.model.SeekStyle
 import com.novabeat.music.core.model.SampleData
 import com.novabeat.music.core.model.SearchTarget
 import com.novabeat.music.core.model.ThemeMode
 import com.novabeat.music.core.model.ThemePreset
 import com.novabeat.music.core.model.Track
 import com.novabeat.music.data.lyrics.LyricParser
+import com.novabeat.music.data.remote.CustomSourceApi
 import com.novabeat.music.data.remote.Http
 import com.novabeat.music.data.settings.LyricLayout
 import com.novabeat.music.data.settings.UserSettings
@@ -99,6 +103,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     var lyricActionText by mutableStateOf(""); private set
     /** 本机导入的封面：trackId -> 应用私有文件路径。 */
     var coverOverrides by mutableStateOf<Map<String, String>>(emptyMap()); private set
+    /** 用户导入的公开音源配置。 */
+    var customSources by mutableStateOf<List<CustomSource>>(emptyList()); private set
     var volume by mutableStateOf(1.0f); private set
     var backupPlatform by mutableStateOf("qq"); private set
 
@@ -163,6 +169,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun refreshLibrary() {
         coverOverrides = library.allCoverOverrides()
+        customSources = library.customSources()
+        localTracks = library.importedTracks()
         favorites = library.favorites(); playlists = library.playlists()
         subscriptions = library.subscriptions(); downloads = library.downloads()
         downloadedTracks = library.downloadedTracks()
@@ -302,6 +310,77 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     fun setLyricAnimation(v: LyricAnimation) = viewModelScope.launch { settingsStore.setLyricAnimation(v) }
     fun setShowRomaji(v: Boolean) = viewModelScope.launch { settingsStore.setShowRomaji(v) }
     fun setHideCover(v: Boolean) = viewModelScope.launch { settingsStore.setHideCover(v) }
+    fun setSeekStyle(v: SeekStyle) = viewModelScope.launch { settingsStore.setSeekStyle(v) }
+
+    // ---- 用户导入的公开音源 ----
+    /** 导入音源配置 JSON（名称 / 搜索地址 / 取流模板 / 字段映射）。 */
+    fun importCustomSource(text: String) = viewModelScope.launch {
+        val src = CustomSource.fromJson(text)
+        if (src == null) { snack = "配置无法解析：至少要有 search 字段"; return@launch }
+        library.saveCustomSource(src)
+        customSources = library.customSources()
+        snack = "已导入音源「${src.name}」，可在搜索页选「自定义」"
+    }
+
+    /** 手动添加：用默认字段映射，适合返回 {data:[{name,singer,pic,music}]} 的接口。 */
+    fun addCustomSource(name: String, search: String, referer: String = "") = viewModelScope.launch {
+        if (search.isBlank() || !search.startsWith("http")) {
+            snack = "搜索地址要是完整的 http(s) 链接，并用 {query} 占位关键词"; return@launch
+        }
+        val src = CustomSource(
+            id = "cs_" + System.currentTimeMillis().toString(),
+            name = name.trim().ifBlank { "自定义音源" },
+            search = search.trim(),
+            referer = referer.trim(),
+        )
+        library.saveCustomSource(src)
+        customSources = library.customSources()
+        snack = "已添加「${src.name}」"
+    }
+
+    fun removeCustomSource(id: String) = viewModelScope.launch {
+        library.removeCustomSource(id)
+        customSources = library.customSources()
+        snack = "已移除该音源"
+    }
+
+    fun customSourceTemplate(): String = CustomSourceApi.template()
+
+    // ---- 用户导入的本机音频文件 ----
+    fun importLocalFiles(uris: List<Uri>) = viewModelScope.launch {
+        if (uris.isEmpty()) return@launch
+        val resolver = getApplication<Application>().contentResolver
+        val added = mutableListOf<Track>()
+        uris.forEach { uri ->
+            runCatching {
+                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            var name = uri.lastPathSegment.orEmpty()
+            runCatching {
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) name = c.getString(0).orEmpty()
+                }
+            }
+            val title = name.substringAfterLast('/').substringBeforeLast('.', name).ifBlank { "本地音频" }
+            added += Track(
+                id = "file|${uri.toString().hashCode()}",
+                title = title,
+                artist = "",
+                url = uri.toString(),
+                source = MusicSource.LOCAL,
+                isLocal = true,
+            )
+        }
+        added.forEach { library.addImportedTrack(it) }
+        localTracks = (localTracks + added).distinctBy { it.id }
+        snack = "已导入 ${added.size} 个本地音频文件，可在音乐库播放"
+    }
+
+    fun removeImportedTrack(id: String) = viewModelScope.launch {
+        library.removeImportedTrack(id)
+        localTracks = localTracks.filterNot { it.id == id }
+        snack = "已从曲库移除（文件本身未删除）"
+    }
 
     // ---- 搜索 ----
     fun search(keyword: String = query) {
@@ -314,7 +393,12 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 val s = settingsStore.settings.first()
                 val results = when (searchTarget) {
                     SearchTarget.PODCAST, SearchTarget.HOST -> emptyList()
-                    else -> music.search(selectedSource, k, s)
+                    else -> when (selectedSource) {
+                        MusicSource.CUSTOM -> music.searchCustom(customSources, k)
+                        null -> (music.search(null, k, s) + music.searchCustom(customSources, k))
+                            .distinctBy { it.id }
+                        else -> music.search(selectedSource, k, s)
+                    }
                 }
                 searchResults = results
                 if (results.isEmpty()) snack = "没有搜到内容，检查网络、换个关键词或切换音源"
@@ -342,7 +426,9 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     fun scanLocal() = viewModelScope.launch {
         loading = true
         val folders = settingsStore.settings.first().libraryFolders
-        localTracks = withContext(Dispatchers.IO) { music.scanLocal(folders) }
+        val scanned = withContext(Dispatchers.IO) { music.scanLocal(folders) }
+        val imported = library.importedTracks()
+        localTracks = (scanned + imported).distinctBy { it.id }
         if (localTracks.isEmpty()) {
             snack = if (folders.isEmpty()) "没有扫描到本地音频，确认已授权且设备里有音乐文件"
             else "所选文件夹里没有找到音频文件，可在设置里换一个目录"
@@ -391,6 +477,20 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             val cached = resolvedCache[track.id]
             if (direct != null || cached != null) {
                 startPlayback(track, direct?.let { listOf(it) } ?: cached!!)
+                return@launch
+            }
+            if (track.source == MusicSource.CUSTOM) {
+                resolving = true; resolvingId = track.id
+                val custom = withTimeoutOrNull(9_000) {
+                    runCatching { music.resolveCustom(track, customSources) }.getOrDefault(emptyList())
+                }.orEmpty()
+                resolving = false; resolvingId = null
+                if (custom.isEmpty()) {
+                    snack = "自定义音源没返回播放地址：检查取流模板或搜索结果的 url 字段"
+                    return@launch
+                }
+                resolvedCache[track.id] = custom
+                startPlayback(track, custom)
                 return@launch
             }
             // 两个解析通道并行，取第一个非空结果；总预算 9 秒，不再串行等满 26 秒。

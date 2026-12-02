@@ -88,6 +88,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.novabeat.music.core.model.LyricAlign
 import com.novabeat.music.core.model.LyricAnimation
@@ -99,6 +100,8 @@ import com.novabeat.music.data.settings.LyricLayout
 import com.novabeat.music.ui.NovaBeatViewModel
 import com.novabeat.music.ui.components.Artwork
 import com.novabeat.music.ui.components.RubyText
+import com.novabeat.music.ui.components.StyledSeekBar
+import com.novabeat.music.ui.components.formatSpeed
 import com.novabeat.music.ui.components.morphPlayShape
 import kotlin.math.abs
 
@@ -218,11 +221,11 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
             }
 
             if (separate) {
+                // 与顶栏共用外层 20dp 内容边界：左边缘落在顶栏同一条竖线上，不再居中散排。
                 Row(Modifier.fillMaxWidth().padding(vertical = gap * 0.5f),
-                    horizontalArrangement = Arrangement.Center) {
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.Start)) {
                     FilterChip(selected = !separatePane, onClick = { separatePane = false },
                         label = { Text("封面") })
-                    Spacer(Modifier.width(10.dp))
                     FilterChip(selected = separatePane, onClick = { separatePane = true },
                         label = { Text("歌词") })
                 }
@@ -294,11 +297,12 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
             }
             Spacer(Modifier.height(gap * 0.6f))
 
-            Slider(
+            StyledSeekBar(
                 value = preview ?: pos.toFloat(),
-                onValueChange = { preview = it },
-                onValueChangeFinished = { preview?.let { vm.seekTo(it.toLong()) }; preview = null },
-                valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
+                max = duration.coerceAtLeast(1L).toFloat(),
+                style = settings.seekStyle,
+                onPreview = { preview = it },
+                onSeek = { vm.seekTo(it.toLong()); preview = null },
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -343,12 +347,12 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                 EqualAction(Modifier.weight(1f), Icons.Filled.Devices, "输出设备") { vm.openOutput() }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     IconButton(onClick = { speedOpen = true }) {
-                        Text("%.2g×".format(vm.speed), style = MaterialTheme.typography.labelSmall,
+                        Text(formatSpeed(vm.speed), style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary, maxLines = 1)
                     }
                     DropdownMenu(expanded = speedOpen, onDismissRequest = { speedOpen = false }) {
                         listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f).forEach { v ->
-                            DropdownMenuItem(text = { Text("%.2f×".format(v)) },
+                            DropdownMenuItem(text = { Text(formatSpeed(v)) },
                                 onClick = { vm.changeSpeed(v); speedOpen = false })
                         }
                     }
@@ -515,8 +519,10 @@ private fun LyricPane(
                                 activeColor = MaterialTheme.colorScheme.primary,
                             )
                             if (settings.showRomaji && line.romaji.isNotBlank()) {
-                                Text(line.romaji, style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                Text(line.romaji.uppercase(),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        letterSpacing = 1.1.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                                     textAlign = textAlign, modifier = Modifier.fillMaxWidth())
                             }
                             if (line.translation.isNotBlank()) {

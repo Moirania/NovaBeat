@@ -115,3 +115,62 @@ private fun shouldSpace(sb: StringBuilder, next: String): Boolean {
     val prev = sb.lastOrNull() ?: return false
     return prev.isLowerCase() && next.first().isLowerCase()
 }
+
+
+// ---------------------------------------------------------------- 拉丁音译
+
+/** ICU Han-Latin：汉字转带声调拼音；Latin-ASCII 去变音符号。Android 7（API 24）起可用。 */
+private val HAN_LATIN: android.icu.text.Transliterator? by lazy {
+    runCatching { android.icu.text.Transliterator.getInstance("Han-Latin; Latin-ASCII") }.getOrNull()
+        ?: runCatching { android.icu.text.Transliterator.getInstance("Han-Latin") }.getOrNull()
+}
+
+private fun isCjk(c: Char): Boolean = c.code in 0x3400..0x9FFF || c.code in 0xF900..0xFAFF
+private fun isKana(c: Char): Boolean = c.code in 0x3040..0x30FF || c.code in 0x31F0..0x31FF ||
+    c.code in 0xFF66..0xFF9D || c == 'ー' || c == '々' || c == '〆' || c == 'ヶ'
+
+private fun hanPinyin(c: Char): String {
+    val t = HAN_LATIN ?: return ""
+    val out = runCatching { t.transliterate(c.toString()) }.getOrDefault("").let {
+        java.text.Normalizer.normalize(it, java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{M}"), "")
+    }
+    return out.filter { it.isLetterOrDigit() }
+}
+
+/**
+ * 逐行拉丁音译：中文汉字走 ICU 拼音，日文假名走修订 Hepburn 罗马字，拉丁字母原样保留。
+ * 输出为全大写、词间空格，与「歌词下方一行音译」的排版一致。
+ *
+ * 如实说明：汉字的拼音取 Unihan 普通话读音，不是日语训读 / 音读；日文汉字的正确读音
+ * 只能来自 TTML 注音轨或用户手写。ICU 转写表缺失时该字会被跳过，不会编造读音。
+ */
+fun toLatinTranslit(input: String): String {
+    if (input.isBlank()) return ""
+    val out = StringBuilder()
+    var i = 0
+    while (i < input.length) {
+        val c = input[i]
+        when {
+            isCjk(c) -> {
+                val p = hanPinyin(c)
+                if (p.isNotEmpty()) out.append(p).append(' ')
+                i++
+            }
+            isKana(c) -> {
+                var j = i
+                while (j < input.length && isKana(input[j])) j++
+                val r = toRomaji(input.substring(i, j))
+                if (r.isNotBlank()) out.append(r).append(' ')
+                i = j
+            }
+            c.isWhitespace() -> {
+                if (out.isNotEmpty() && !out.endsWith(' ')) out.append(' ')
+                i++
+            }
+            c.isLetterOrDigit() && c.code < 128 -> { out.append(c); i++ }
+            else -> i++ // 标点不进音译行
+        }
+    }
+    return out.toString().uppercase().replace(Regex(" {2,}"), " ").trim()
+}

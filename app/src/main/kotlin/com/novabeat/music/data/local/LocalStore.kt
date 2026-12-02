@@ -34,6 +34,8 @@ object RecordKind {
     const val TRACK_DOWNLOAD = "track_download"
     const val LYRIC_OVERRIDE = "lyric_override"
     const val COVER_OVERRIDE = "cover_override"
+    const val CUSTOM_SOURCE = "custom_source"
+    const val IMPORT_TRACK = "import_track"
 }
 
 @Dao

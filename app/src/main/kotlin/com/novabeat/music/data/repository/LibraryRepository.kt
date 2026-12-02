@@ -1,6 +1,7 @@
 package com.novabeat.music.data.repository
 
 import com.google.gson.Gson
+import com.novabeat.music.core.model.CustomSource
 import com.novabeat.music.core.model.Episode
 import com.novabeat.music.core.model.Playlist
 import com.novabeat.music.core.model.Podcast
@@ -107,5 +108,25 @@ class LibraryRepository(private val dao: LocalRecordDao, private val gson: Gson)
     suspend fun saveCoverOverride(trackId: String, path: String) = withContext(Dispatchers.IO) {
         if (path.isBlank()) dao.deleteOfKind("cover_$trackId", RecordKind.COVER_OVERRIDE)
         else dao.put(LocalRecordEntity("cover_$trackId", RecordKind.COVER_OVERRIDE, path, System.currentTimeMillis()))
+    }
+
+    // ---- 用户导入的公开音源配置（payload 是配置 JSON 原文，不走 Gson 二次序列化） ----
+    suspend fun customSources(): List<CustomSource> = withContext(Dispatchers.IO) {
+        raw(RecordKind.CUSTOM_SOURCE).mapNotNull { CustomSource.fromJson(it.payload) }
+    }
+    suspend fun saveCustomSource(src: CustomSource) = withContext(Dispatchers.IO) {
+        dao.put(LocalRecordEntity(src.id, RecordKind.CUSTOM_SOURCE, src.toJson(), System.currentTimeMillis()))
+    }
+    suspend fun removeCustomSource(id: String) = withContext(Dispatchers.IO) {
+        dao.deleteOfKind(id, RecordKind.CUSTOM_SOURCE)
+    }
+
+    // ---- 用户导入的本机音频文件 ----
+    suspend fun importedTracks(): List<Track> = raw(RecordKind.IMPORT_TRACK).mapNotNull {
+        runCatching { gson.fromJson(it.payload, Track::class.java) }.getOrNull()
+    }
+    suspend fun addImportedTrack(track: Track) = put(RecordKind.IMPORT_TRACK, track.id, track)
+    suspend fun removeImportedTrack(id: String) = withContext(Dispatchers.IO) {
+        dao.deleteOfKind(id, RecordKind.IMPORT_TRACK)
     }
 }

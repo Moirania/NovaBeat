@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.novabeat.music.core.model.LyricAlign
 import com.novabeat.music.core.model.LyricAnimation
+import com.novabeat.music.core.model.SeekStyle
 import com.novabeat.music.core.model.ThemeMode
 import com.novabeat.music.core.model.ThemePreset
 import kotlinx.coroutines.flow.Flow
@@ -47,6 +48,7 @@ data class UserSettings(
     val lyricAnimation: LyricAnimation = LyricAnimation.LINE,
     val showRomaji: Boolean = false,
     val hideCover: Boolean = false,
+    val seekStyle: SeekStyle = SeekStyle.CAPSULE,
 )
 
 class SettingsStore(private val context: Context) {
@@ -74,6 +76,7 @@ class SettingsStore(private val context: Context) {
         val LYRIC_ANIMATION = stringPreferencesKey("lyric_animation")
         val SHOW_ROMAJI = booleanPreferencesKey("show_romaji")
         val HIDE_COVER = booleanPreferencesKey("hide_cover")
+        val SEEK_STYLE = stringPreferencesKey("seek_style")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { p ->
@@ -105,6 +108,8 @@ class SettingsStore(private val context: Context) {
                 .getOrDefault(LyricAnimation.LINE),
             showRomaji = p[Keys.SHOW_ROMAJI] ?: false,
             hideCover = p[Keys.HIDE_COVER] ?: false,
+            seekStyle = runCatching { SeekStyle.valueOf(p[Keys.SEEK_STYLE] ?: SeekStyle.CAPSULE.name) }
+                .getOrDefault(SeekStyle.CAPSULE),
         )
     }
 
@@ -133,6 +138,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setLyricAnimation(value: LyricAnimation) = edit { it[Keys.LYRIC_ANIMATION] = value.name }
     suspend fun setShowRomaji(value: Boolean) = edit { it[Keys.SHOW_ROMAJI] = value }
     suspend fun setHideCover(value: Boolean) = edit { it[Keys.HIDE_COVER] = value }
+    suspend fun setSeekStyle(value: SeekStyle) = edit { it[Keys.SEEK_STYLE] = value.name }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit { block(it) }

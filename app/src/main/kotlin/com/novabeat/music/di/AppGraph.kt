@@ -6,6 +6,7 @@ import com.google.gson.Gson
 import com.novabeat.music.data.local.NovaBeatDatabase
 import com.novabeat.music.data.remote.BackupMusicApi
 import com.novabeat.music.data.remote.BilibiliApi
+import com.novabeat.music.data.remote.CustomSourceApi
 import com.novabeat.music.data.remote.NeteaseApi
 import com.novabeat.music.data.remote.RssFeedParser
 import com.novabeat.music.data.repository.LibraryRepository
@@ -30,6 +31,7 @@ class AppGraph(private val context: Context) {
     val netease: NeteaseApi by lazy { NeteaseApi() }
     val bilibili: BilibiliApi by lazy { BilibiliApi() }
     val backup: BackupMusicApi by lazy { BackupMusicApi() }
+    val customApi: CustomSourceApi by lazy { CustomSourceApi() }
     val rss: RssFeedParser by lazy { RssFeedParser() }
     val downloads: DownloadManager by lazy { DownloadManager(context) }
     val music: MusicRepository by lazy { MusicRepository(context, netease, bilibili, backup) }

@@ -33,8 +33,10 @@ data class LyricLine(
     val endMs: Long = -1L,
     val segments: List<LyricSegment> = emptyList(),
     val translation: String = "",
-    /** 罗马音：可来自 TTML 音译轨，或由 ruby 假名机械转写生成。 */
+    /** 逐行拉丁音译：TTML 音译轨优先，否则由汉字拼音 / 假名罗马字机械生成。 */
     val romaji: String = "",
+    /** TTML 的 itunes:key，用于把翻译轨与音译轨归并到对应正文行。 */
+    val key: String = "",
 ) {
     /** 给不需要逐字动画、SelectionContainer、复制与保存用的纯文本。 */
     val plainText: String get() = segments.joinToString("") { it.text }

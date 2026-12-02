@@ -66,6 +66,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.novabeat.music.core.model.SeekStyle
 import com.novabeat.music.core.model.ThemeMode
 import com.novabeat.music.core.model.ThemePreset
 import com.novabeat.music.data.remote.BackupMusicApi
@@ -97,6 +98,17 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
         }
     }
     // 媒体库文件夹：SAF 目录树 + 持久授权，扫描时只遍历用户选中的目录。
+    // 用户导入的公开音源配置（JSON）与本机音频文件。
+    val sourceConfigLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        val text = runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+        }.getOrDefault("")
+        vm.importCustomSource(text)
+    }
+    val localAudioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        vm.importLocalFiles(uris)
+    }
     val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let {
             runCatching {
@@ -107,6 +119,11 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
             vm.addLibraryFolder(it.toString())
         }
     }
+    var showAddSource by remember { mutableStateOf(false) }
+    var newSourceName by remember { mutableStateOf("") }
+    var newSourceUrl by remember { mutableStateOf("") }
+    var newSourceReferer by remember { mutableStateOf("") }
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
         LazyColumn(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp),
@@ -173,7 +190,7 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
                     s.showFurigana) { vm.setShowFurigana(it) }
             }
             item {
-                SettingToggle("显示罗马音", "优先用 TTML 音译轨；没有时由注音假名机械转写（不做汉字读音推断）",
+                SettingToggle("显示拉丁音译", "每行歌词下方加一行音译：中文走拼音、日文假名走罗马字；TTML 音译轨优先。汉字读音不自动推断",
                     s.showRomaji) { vm.setShowRomaji(it) }
             }
             item {
@@ -212,6 +229,21 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Slider(value = s.lyricScrollMs.toFloat(), onValueChange = { vm.setLyricScrollMs(it.toInt()) },
                         valueRange = 0f..1600f, steps = 15, modifier = Modifier.fillMaxWidth())
+                }
+            }
+            item {
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    Text("进度条样式", style = MaterialTheme.typography.titleSmall)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(SeekStyle.entries.toList(), key = { it.name }) { st ->
+                            FilterChip(selected = s.seekStyle == st, onClick = { vm.setSeekStyle(st) },
+                                label = { Text(st.label, maxLines = 1) })
+                        }
+                    }
+                    Text("胶囊是 Material 3 默认 Slider；波浪、细线与波形柱为自绘形状（自定义表达，非 M3 规范数值）。"
+                        + "四种样式都只在松手时跳转一次，不每帧触发播放器。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             item {
@@ -277,6 +309,74 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
                     }
                 }
             }
+            item { GroupLabel("自定义音源与本地文件") }
+            item {
+                Text("应用不内置未经验证的第三方接口。你可以导入音源配置 JSON 自定公开接口，"
+                    + "或把本机音频文件加进曲库；请求由本机直接发出，可用性由服务方决定。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { sourceConfigLauncher.launch(arrayOf("application/json", "*/*")) }) {
+                        Text("导入配置 JSON", maxLines = 1)
+                    }
+                    Button(onClick = { localAudioLauncher.launch(arrayOf("audio/*", "*/*")) }) {
+                        Text("导入本机音频", maxLines = 1)
+                    }
+                }
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { vm.copyText(vm.customSourceTemplate()) }) { Text("复制配置模板") }
+                    TextButton(onClick = { showAddSource = !showAddSource }) {
+                        Text(if (showAddSource) "收起手动添加" else "手动添加音源")
+                    }
+                }
+            }
+            if (showAddSource) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(value = newSourceName, onValueChange = { newSourceName = it },
+                            label = { Text("名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = newSourceUrl, onValueChange = { newSourceUrl = it },
+                            label = { Text("搜索地址，关键词用 {query} 占位") },
+                            placeholder = { Text("https://example.com/search?q={query}") },
+                            singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = newSourceReferer, onValueChange = { newSourceReferer = it },
+                            label = { Text("Referer（可选）") }, singleLine = true,
+                            modifier = Modifier.fillMaxWidth())
+                        Button(onClick = {
+                            vm.addCustomSource(newSourceName, newSourceUrl, newSourceReferer)
+                            newSourceName = ""; newSourceUrl = ""; newSourceReferer = ""
+                            showAddSource = false
+                        }) { Text("添加") }
+                        Text("默认按 data 数组取 name / singer / pic / music 字段；结构不同请用配置 JSON 指定路径与字段名。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (vm.customSources.isEmpty()) {
+                item {
+                    Text("还没有自定义音源。搜索页的「自定义」筛选需要至少一个已导入的配置。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                items(vm.customSources, key = { it.id }) { src ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(src.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                            Text(src.search, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        TextButton(onClick = { vm.removeCustomSource(src.id) }) { Text("移除") }
+                    }
+                }
+            }
             item { Text("在线内容遵循对应平台规则；应用不提供密钥、规避付费 / DRM / 地区限制的方案。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             item { GroupLabel("关于") }
@@ -287,7 +387,7 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
                     Text("支持作者", modifier = Modifier.weight(1f))
                 }
             }
-            item { Text("NovaBeat 27.6.0 · Material 3 Expressive",
+            item { Text("NovaBeat 27.7.0 · Material 3 Expressive",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             item { Spacer(Modifier.height(24.dp)) }
         }
