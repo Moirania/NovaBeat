@@ -1,8 +1,12 @@
 package com.novabeat.music.ui
 
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.content.ServiceConnection
 import android.os.IBinder
 import androidx.compose.runtime.getValue
@@ -11,6 +15,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.novabeat.music.core.model.Destination
+import com.novabeat.music.core.model.LyricAlign
+import com.novabeat.music.core.model.LyricAnimation
 import com.novabeat.music.core.model.Episode
 import com.novabeat.music.core.model.LibraryTab
 import com.novabeat.music.core.model.MusicSource
@@ -22,6 +28,7 @@ import com.novabeat.music.core.model.SearchTarget
 import com.novabeat.music.core.model.ThemeMode
 import com.novabeat.music.core.model.ThemePreset
 import com.novabeat.music.core.model.Track
+import com.novabeat.music.data.lyrics.LyricParser
 import com.novabeat.music.data.remote.Http
 import com.novabeat.music.data.settings.LyricLayout
 import com.novabeat.music.data.settings.UserSettings
@@ -39,6 +46,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import java.io.FileOutputStream
 import kotlin.random.Random
 
 class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
@@ -86,6 +95,10 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     var showOutput by mutableStateOf(false); private set
     var showExitConfirm by mutableStateOf(false); private set
     var showLyricEditor by mutableStateOf(false); private set
+    var showLyricActions by mutableStateOf(false); private set
+    var lyricActionText by mutableStateOf(""); private set
+    /** 本机导入的封面：trackId -> 应用私有文件路径。 */
+    var coverOverrides by mutableStateOf<Map<String, String>>(emptyMap()); private set
     var volume by mutableStateOf(1.0f); private set
     var backupPlatform by mutableStateOf("qq"); private set
 
@@ -149,6 +162,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun refreshLibrary() {
+        coverOverrides = library.allCoverOverrides()
         favorites = library.favorites(); playlists = library.playlists()
         subscriptions = library.subscriptions(); downloads = library.downloads()
         downloadedTracks = library.downloadedTracks()
@@ -193,6 +207,13 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     fun closeExitConfirm() { showExitConfirm = false }
     fun openLyricEditor() { showLyricEditor = true }
     fun closeLyricEditor() { showLyricEditor = false }
+    fun openLyricActions(text: String) { lyricActionText = text; showLyricActions = true }
+    fun closeLyricActions() { showLyricActions = false }
+    /** 当前封面的有效地址：用户导入 > 在线/本地原始封面；隐藏封面时返回空。 */
+    fun effectiveCover(track: Track?, hide: Boolean): String {
+        if (track == null || hide) return ""
+        return coverOverrides[track.id]?.takeIf { it.isNotBlank() } ?: track.coverUrl
+    }
     fun changeVolume(v: Float) { volume = v.coerceIn(0f, 1f); service?.setVolume(volume) }
     fun chooseLibraryTab(t: LibraryTab) { libraryTab = t }
     fun chooseSearchTarget(t: SearchTarget) { searchTarget = t; if (query.isNotBlank()) search(query) }
@@ -233,6 +254,54 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         lyrics = text
         snack = if (text.isBlank()) "已恢复在线歌词" else "已保存手动标注歌词"
     }
+
+    /** 导入 LRC / TTML / 纯文本歌词文件，按当前曲目覆盖。 */
+    fun importLyric(trackId: String, text: String, name: String = "") = viewModelScope.launch {
+        if (text.isBlank()) { snack = "文件是空的，没有导入"; return@launch }
+        val doc = LyricParser.parse(text)
+        library.saveLyricOverride(trackId, text)
+        lyrics = text
+        snack = "已导入 ${if (name.isNotBlank()) name else doc.format.name} 歌词，共 ${doc.lines.size} 行"
+    }
+
+    /** 把文本复制到系统剪贴板。 */
+    fun copyText(text: String) {
+        if (text.isBlank()) { snack = "没有可复制的歌词"; return }
+        val cm = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("NovaBeat 歌词", text))
+        snack = "歌词已复制到剪贴板"
+    }
+
+    /** 把导入的封面图片复制到应用私有目录，按曲目 id 持久化。 */
+    fun setCoverOverride(trackId: String, source: Uri) = viewModelScope.launch {
+        val path = withContext(Dispatchers.IO) {
+            runCatching {
+                val dir = File(getApplication<Application>().filesDir, "covers").apply { mkdirs() }
+                val dest = File(dir, "${trackId.hashCode()}.img")
+                getApplication<Application>().contentResolver.openInputStream(source)?.use { input ->
+                    FileOutputStream(dest).use { output -> input.copyTo(output) }
+                } ?: return@runCatching null
+                dest.absolutePath
+            }.getOrNull()
+        }
+        if (path == null) { snack = "读取图片失败，换一张试试"; return@launch }
+        library.saveCoverOverride(trackId, path)
+        coverOverrides = library.allCoverOverrides()
+        val t = currentTrack
+        if (t?.id == trackId) currentTrack = t.copy(coverUrl = path)
+        snack = "已为这首歌曲导入封面"
+    }
+
+    fun clearCoverOverride(trackId: String) = viewModelScope.launch {
+        library.saveCoverOverride(trackId, "")
+        coverOverrides = library.allCoverOverrides()
+        snack = "已清除导入的封面"
+    }
+
+    fun setLyricAlign(v: LyricAlign) = viewModelScope.launch { settingsStore.setLyricAlign(v) }
+    fun setLyricAnimation(v: LyricAnimation) = viewModelScope.launch { settingsStore.setLyricAnimation(v) }
+    fun setShowRomaji(v: Boolean) = viewModelScope.launch { settingsStore.setShowRomaji(v) }
+    fun setHideCover(v: Boolean) = viewModelScope.launch { settingsStore.setHideCover(v) }
 
     // ---- 搜索 ----
     fun search(keyword: String = query) {
@@ -303,7 +372,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             resolvedCache[track.id] = urls
             snack = "这条链接不可用，已自动切换音源重试"
             playOrPending(
-                PlayItem(track.id, track.title, track.artist, track.coverUrl, track.durationMs, false),
+                PlayItem(track.id, track.title, track.artist,
+                    effectiveCover(track, settingsStore.settings.first().hideCover), track.durationMs, false),
                 urls,
             )
         }
@@ -357,7 +427,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             currentTrack = withCover.copy(url = urls.first())
             lyrics = ""
             playOrPending(
-                PlayItem(track.id, track.title, track.artist, cover, track.durationMs, false),
+                PlayItem(track.id, track.title, track.artist,
+                    effectiveCover(withCover, settingsStore.settings.first().hideCover), track.durationMs, false),
                 urls,
             )
             launch {

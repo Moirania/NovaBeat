@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.novabeat.music.core.model.LyricAlign
+import com.novabeat.music.core.model.LyricAnimation
 import com.novabeat.music.core.model.ThemeMode
 import com.novabeat.music.core.model.ThemePreset
 import kotlinx.coroutines.flow.Flow
@@ -40,6 +42,11 @@ data class UserSettings(
     val showFurigana: Boolean = false,
     val lyricScrollMs: Int = 420,
     val libraryFolders: List<String> = emptyList(),
+    // 27.6.0：歌词排版与封面。
+    val lyricAlign: LyricAlign = LyricAlign.START,
+    val lyricAnimation: LyricAnimation = LyricAnimation.LINE,
+    val showRomaji: Boolean = false,
+    val hideCover: Boolean = false,
 )
 
 class SettingsStore(private val context: Context) {
@@ -63,6 +70,10 @@ class SettingsStore(private val context: Context) {
         val FURIGANA = booleanPreferencesKey("show_furigana")
         val LYRIC_SCROLL = intPreferencesKey("lyric_scroll_ms")
         val LIBRARY_FOLDERS = stringPreferencesKey("library_folders")
+        val LYRIC_ALIGN = stringPreferencesKey("lyric_align")
+        val LYRIC_ANIMATION = stringPreferencesKey("lyric_animation")
+        val SHOW_ROMAJI = booleanPreferencesKey("show_romaji")
+        val HIDE_COVER = booleanPreferencesKey("hide_cover")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { p ->
@@ -88,6 +99,12 @@ class SettingsStore(private val context: Context) {
             lyricScrollMs = (p[Keys.LYRIC_SCROLL] ?: 420).coerceIn(0, 1600),
             libraryFolders = p[Keys.LIBRARY_FOLDERS].orEmpty().split("\n")
                 .map { it.trim() }.filter { it.isNotBlank() },
+            lyricAlign = runCatching { LyricAlign.valueOf(p[Keys.LYRIC_ALIGN] ?: LyricAlign.START.name) }
+                .getOrDefault(LyricAlign.START),
+            lyricAnimation = runCatching { LyricAnimation.valueOf(p[Keys.LYRIC_ANIMATION] ?: LyricAnimation.LINE.name) }
+                .getOrDefault(LyricAnimation.LINE),
+            showRomaji = p[Keys.SHOW_ROMAJI] ?: false,
+            hideCover = p[Keys.HIDE_COVER] ?: false,
         )
     }
 
@@ -112,6 +129,10 @@ class SettingsStore(private val context: Context) {
     suspend fun setLibraryFolders(value: List<String>) = edit {
         it[Keys.LIBRARY_FOLDERS] = value.distinct().filter { it.isNotBlank() }.joinToString("\n")
     }
+    suspend fun setLyricAlign(value: LyricAlign) = edit { it[Keys.LYRIC_ALIGN] = value.name }
+    suspend fun setLyricAnimation(value: LyricAnimation) = edit { it[Keys.LYRIC_ANIMATION] = value.name }
+    suspend fun setShowRomaji(value: Boolean) = edit { it[Keys.SHOW_ROMAJI] = value }
+    suspend fun setHideCover(value: Boolean) = edit { it[Keys.HIDE_COVER] = value }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit { block(it) }

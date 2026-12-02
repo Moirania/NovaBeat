@@ -96,4 +96,16 @@ class LibraryRepository(private val dao: LocalRecordDao, private val gson: Gson)
         if (text.isBlank()) dao.deleteOfKind("lyric_$trackId", RecordKind.LYRIC_OVERRIDE)
         else dao.put(LocalRecordEntity("lyric_$trackId", RecordKind.LYRIC_OVERRIDE, text, System.currentTimeMillis()))
     }
+
+    /** 用户为本机曲目导入的封面：存应用私有路径，避免依赖网络封面。 */
+    suspend fun coverOverride(trackId: String): String = withContext(Dispatchers.IO) {
+        dao.byKey("cover_$trackId")?.payload.orEmpty()
+    }
+    suspend fun allCoverOverrides(): Map<String, String> = withContext(Dispatchers.IO) {
+        raw(RecordKind.COVER_OVERRIDE).associate { it.key.removePrefix("cover_") to it.payload }
+    }
+    suspend fun saveCoverOverride(trackId: String, path: String) = withContext(Dispatchers.IO) {
+        if (path.isBlank()) dao.deleteOfKind("cover_$trackId", RecordKind.COVER_OVERRIDE)
+        else dao.put(LocalRecordEntity("cover_$trackId", RecordKind.COVER_OVERRIDE, path, System.currentTimeMillis()))
+    }
 }

@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
 import android.os.Binder
 import android.os.Build
@@ -220,6 +221,15 @@ class PlaybackService : Service() {
             .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, item?.artist?.ifBlank { "正在播放" } ?: "正在播放")
             .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, player.duration.coerceAtLeast(0L))
         coverBitmap?.let { meta.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it) }
+        // 蓝牙、车载与部分 OEM 媒体面板不读 Bitmap，只认 URI；两套都给。
+        // 标题副标题用 DISPLAY_* 键，避免不同设备取到空串。
+        current?.coverUrl?.takeIf { it.startsWith("http") }?.let {
+            meta.putString(MediaMetadataCompat.METADATA_KEY_ALBUM_ART_URI, it)
+            meta.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON_URI, it)
+        }
+        meta.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, item?.title ?: "NovaBeat")
+        meta.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE,
+            item?.artist?.ifBlank { "正在播放" } ?: "正在播放")
         session.setMetadata(meta.build())
     }
 
@@ -235,9 +245,15 @@ class PlaybackService : Service() {
         }
     }
 
+    /**
+     * 封面统一裁成 320×320 方形并压到 ARGB_8888。
+     *
+     * 原因：MediaSession 元数据经 Binder 跨进程传给系统媒体面板、蓝牙与车载，
+     * 大图会触发 TransactionTooLargeException，表现为「其他设备上不显示封面」；
+     * 非方形图在 1:1 的媒体卡片里会被裁掉一截，表现为「显示不完整」。
+     */
     private fun decodeCover(url: String): Bitmap? = runCatching {
-        val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
-        when {
+        val raw = when {
             url.startsWith("http") -> {
                 val conn = URL(url).openConnection() as HttpURLConnection
                 try {
@@ -245,13 +261,28 @@ class PlaybackService : Service() {
                     conn.setRequestProperty("User-Agent", UA)
                     conn.setRequestProperty("Referer", if (url.contains("bilibili") || url.contains("hdslb"))
                         "https://www.bilibili.com/" else "https://music.163.com/")
-                    conn.inputStream.use { BitmapFactory.decodeStream(it, null, opts) }
+                    conn.inputStream.use { BitmapFactory.decodeStream(it) }
                 } finally { conn.disconnect() }
             }
-            url.startsWith("content://") || url.startsWith("file://") ->
-                contentResolver.openInputStream(Uri.parse(url))?.use { BitmapFactory.decodeStream(it, null, opts) }
+            url.startsWith("content://") || url.startsWith("file://") || url.startsWith("/") ->
+                (if (url.startsWith("/")) java.io.FileInputStream(url)
+                else contentResolver.openInputStream(Uri.parse(url)))?.use { BitmapFactory.decodeStream(it) }
             else -> null
+        } ?: return null
+        val size = 320
+        val w = raw.width; val h = raw.height
+        if (w <= 0 || h <= 0) return null
+        val scale = maxOf(size.toFloat() / w, size.toFloat() / h)
+        val matrix = Matrix().apply {
+            setScale(scale, scale)
+            postTranslate((size - w * scale) / 2f, (size - h * scale) / 2f)
         }
+        val square = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(square)
+        val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(raw, matrix, paint)
+        if (!raw.isRecycled) raw.recycle()
+        square
     }.getOrNull()
 
     private fun friendly(e: PlaybackException): String {
@@ -321,7 +352,13 @@ class PlaybackService : Service() {
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(CHANNEL_ID, "正在播放", NotificationManager.IMPORTANCE_LOW)
+            // LOW 会被部分 OEM 折叠进「静默通知」，下拉通知栏看起来像「没有通知」。
+            // 提到 DEFAULT 但关掉声音/震动，媒体卡片留在常规通知区。
+            val channel = NotificationChannel(CHANNEL_ID, "正在播放", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                setSound(null, null)
+                enableVibration(false)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            }
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
@@ -351,6 +388,8 @@ class PlaybackService : Service() {
             .setLargeIcon(coverBitmap)
             .setContentIntent(open)
             .setOnlyAlertOnce(true)
+            .setSound(null)
+            .setVibrate(null)
             .setOngoing(_state.value.playing)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(android.R.drawable.ic_media_previous, "上一首", pending(ACTION_PREV))

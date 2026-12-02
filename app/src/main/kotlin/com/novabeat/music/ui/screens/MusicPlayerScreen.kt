@@ -1,19 +1,22 @@
 package com.novabeat.music.ui.screens
 
+import android.content.Context
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,35 +27,40 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Lyrics
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -61,6 +69,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -72,18 +81,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.novabeat.music.core.model.LyricAlign
+import com.novabeat.music.core.model.LyricAnimation
+import com.novabeat.music.core.model.LyricDocument
 import com.novabeat.music.core.model.RepeatMode
 import com.novabeat.music.core.model.asClock
+import com.novabeat.music.data.lyrics.LyricParser
 import com.novabeat.music.data.settings.LyricLayout
 import com.novabeat.music.ui.NovaBeatViewModel
 import com.novabeat.music.ui.components.Artwork
@@ -91,22 +102,10 @@ import com.novabeat.music.ui.components.RubyText
 import com.novabeat.music.ui.components.morphPlayShape
 import kotlin.math.abs
 
-/** LRC 解析：支持一行多个 [mm:ss.xx] 时间戳，忽略 [ar:] 等元数据。 */
-private fun parseLrc(lrc: String): List<Pair<Long, String>> = lrc.lines().flatMap { line ->
-    val tags = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]""").findAll(line).toList()
-    if (tags.isEmpty()) return@flatMap emptyList()
-    val text = line.replace(Regex("""\[[^\]]*\]"""), "").trim()
-    if (text.isBlank()) return@flatMap emptyList()
-    tags.map { m ->
-        val min = m.groupValues[1].toLongOrNull() ?: 0L
-        val sec = m.groupValues[2].toLongOrNull() ?: 0L
-        val frac = m.groupValues[3].padEnd(3, '0').take(3).toLongOrNull() ?: 0L
-        (min * 60_000 + sec * 1000 + frac) to text
-    }
-}.sortedBy { it.first }
-
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
+    val context = LocalContext.current
     val settings by vm.settings.collectAsState()
     val track = vm.currentTrack
     val pair by vm.progress.collectAsState()
@@ -114,28 +113,51 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
     val pos = pair.first.coerceAtLeast(0L)
     var preview by remember { mutableStateOf<Float?>(null) }
     var speedOpen by remember { mutableStateOf(false) }
-    // 分开模式下用户在「封面 / 歌词」两页之间切换；并排模式不用这个值。
+    var moreOpen by remember { mutableStateOf(false) }
+    var actionText by remember { mutableStateOf<String?>(null) }
     var separatePane by remember { mutableStateOf(false) } // false=封面, true=歌词
-    val lines = remember(vm.lyrics) { parseLrc(vm.lyrics) }
-    val active = if (lines.isEmpty()) -1 else lines.indexOfLast { it.first <= pos }.coerceAtLeast(0)
+
+    val doc = remember(vm.lyrics, duration) { LyricParser.parse(vm.lyrics, duration) }
+    val active = doc.activeIndex(pos, if (doc.lines.isEmpty()) -1 else 0)
     val listState = rememberLazyListState()
-    val scrollMs = settings.lyricScrollMs
     val separate = settings.lyricLayout == LyricLayout.SEPARATE
     val showLyricsPane = !separate || separatePane
+    val wordSync = settings.lyricAnimation == LyricAnimation.WORD ||
+        settings.lyricAnimation == LyricAnimation.KARAOKE
 
-    // 滚动速度可自定义：按当前行在视口里的位置算出位移，用 tween(scrollMs) 平滑过去；
-    // 0ms 时即时跳转。系统开启减弱动效不做额外分支，tween(0) 已等价于无动画。
-    LaunchedEffect(active, showLyricsPane, lines, scrollMs) {
-        if (!showLyricsPane || active < 0 || lines.isEmpty()) return@LaunchedEffect
+    // SAF：导入 LRC / TTML / 纯文本歌词。
+    val importLyric = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        val text = runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+        }.getOrDefault("")
+        track?.let { vm.importLyric(it.id, text, uri.lastPathSegment.orEmpty()) }
+    }
+    // SAF：导入封面图片。
+    val importCover = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        track?.let { vm.setCoverOverride(it.id, uri) }
+    }
+    // SAF：把当前歌词保存成文件（用户自己选位置与文件名）。
+    val saveLyric = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { it.write(vm.lyrics.toByteArray(Charsets.UTF_8)) }
+            vm.notify("歌词已保存")
+        }.onFailure { vm.notify("保存失败：${it.message.orEmpty()}") }
+    }
+
+    LaunchedEffect(active, showLyricsPane, doc, settings.lyricScrollMs) {
+        if (!showLyricsPane || active < 0 || doc.lines.isEmpty()) return@LaunchedEffect
         val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == active }
         if (info == null) {
             listState.scrollToItem(active, 0)
         } else {
             val viewport = listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset
-            val delta = info.offset - viewport * 0.36f
+            val delta = info.offset - viewport * 0.40f
             if (abs(delta) > 4f) {
-                if (scrollMs <= 0) listState.scrollBy(delta)
-                else listState.animateScrollBy(delta, tween<Float>(scrollMs))
+                if (settings.lyricScrollMs <= 0) listState.scrollBy(delta)
+                else listState.animateScrollBy(delta, tween<Float>(settings.lyricScrollMs))
             }
         }
     }
@@ -150,22 +172,29 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
             )
         )
     ) {
-        // 参考 Salt Player 的克制语言：封面为主、留白均匀、控制区规整。
-        // 不复制其源码或品牌资产（SaltPlayerSource 为发布 / issue 仓库，不含可复用 UI 实现）。
         val coverSide = minOf(maxWidth * 0.42f, maxHeight * 0.28f).coerceIn(120.dp, 280.dp)
-        val coverSeparate = minOf(maxWidth * 0.72f, maxHeight * 0.38f).coerceIn(160.dp, 360.dp)
-        val lyricHeight = minOf(maxHeight * 0.42f, 420.dp)
-        val gap = (maxHeight * 0.012f).coerceIn(4.dp, 14.dp)
+        val coverSeparate = minOf(maxWidth * 0.74f, maxHeight * 0.40f).coerceIn(160.dp, 380.dp)
+        val gap = (maxHeight * 0.010f).coerceIn(4.dp, 12.dp)
         val narrow = maxWidth < 380.dp
-        val lyricBody = if (narrow) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium
-        val lyricActive = if (narrow) MaterialTheme.typography.titleSmall
-            else MaterialTheme.typography.titleMediumEmphasized
+        // 分开模式字号显著放大，解决「歌词太小、上面太空」。
+        val lyricBody = when {
+            separate && !narrow -> MaterialTheme.typography.titleLarge
+            separate -> MaterialTheme.typography.titleMedium
+            narrow -> MaterialTheme.typography.bodySmall
+            else -> MaterialTheme.typography.bodyMedium
+        }
+        val lyricActive = when {
+            separate && !narrow -> MaterialTheme.typography.headlineSmallEmphasized
+            separate -> MaterialTheme.typography.titleLargeEmphasized
+            narrow -> MaterialTheme.typography.titleSmall
+            else -> MaterialTheme.typography.titleMediumEmphasized
+        }
+        val cover = vm.effectiveCover(track, settings.hideCover)
+        val hasCover = cover.isNotBlank()
 
-        // 极淡的封面模糊底只做氛围，不再用大色块抢注意力。
-        if (!track?.coverUrl.isNullOrBlank() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (hasCover && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             AsyncImage(
-                model = track.coverUrl, contentDescription = null,
-                contentScale = ContentScale.Crop,
+                model = cover, contentDescription = null, contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().blur(70.dp)
                     .graphicsLayer { alpha = 0.10f },
             )
@@ -173,7 +202,7 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
 
         Column(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .padding(horizontal = 20.dp, vertical = 6.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(Icons.Filled.ExpandMore, contentDescription = "收起播放页") }
@@ -189,7 +218,7 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
             }
 
             if (separate) {
-                Row(Modifier.fillMaxWidth().padding(vertical = gap * 0.6f),
+                Row(Modifier.fillMaxWidth().padding(vertical = gap * 0.5f),
                     horizontalArrangement = Arrangement.Center) {
                     FilterChip(selected = !separatePane, onClick = { separatePane = false },
                         label = { Text("封面") })
@@ -199,43 +228,52 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                 }
             }
 
+            // 歌词/封面主区吃满全部剩余高度，不再固定高度后居中，避免上下大片留白。
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                if (separate && !separatePane) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        AnimatedContent(targetState = track?.id.orEmpty(),
-                            transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "sepCover") {
-                            val scale by animateFloatAsState(if (vm.isPlaying) 1f else 0.97f, label = "sepPulse")
-                            Artwork(track?.coverUrl.orEmpty(), coverSeparate,
-                                modifier = Modifier.clip(RoundedCornerShape(20.dp)).size(coverSeparate * scale),
-                                shape = RoundedCornerShape(20.dp))
-                        }
-                        Spacer(Modifier.height(gap))
-                        Text("点上方「歌词」查看同步歌词", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                } else {
-                    Row(
-                        Modifier.fillMaxWidth().height(lyricHeight),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (!separate) {
-                            AnimatedContent(targetState = track?.id.orEmpty(),
-                                transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "sideCover",
-                                modifier = Modifier.size(coverSide)) {
-                                Artwork(track?.coverUrl.orEmpty(), coverSide,
-                                    modifier = Modifier.clip(RoundedCornerShape(20.dp)),
-                                    shape = RoundedCornerShape(20.dp))
+                when {
+                    separate && !separatePane -> {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (hasCover) {
+                                AnimatedContent(targetState = track?.id.orEmpty(),
+                                    transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "sepCover") {
+                                    Artwork(cover, coverSeparate,
+                                        modifier = Modifier.clip(RoundedCornerShape(20.dp)),
+                                        shape = RoundedCornerShape(20.dp))
+                                }
+                            } else {
+                                Box(Modifier.size(coverSeparate).clip(RoundedCornerShape(20.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    contentAlignment = Alignment.Center) {
+                                    Text("封面已隐藏", style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
-                            Spacer(Modifier.width(12.dp))
+                            Spacer(Modifier.height(gap))
+                            Text("点上方「歌词」查看同步歌词", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        LyricPane(
-                            modifier = Modifier.weight(1f),
-                            lines = lines, active = active, pos = pos,
-                            listState = listState,
-                            showFurigana = settings.showFurigana,
-                            lyricBody = lyricBody, lyricActive = lyricActive,
-                            gap = gap, lyricHeight = lyricHeight,
-                        )
+                    }
+                    else -> {
+                        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                            // 隐藏封面 / 无封面时不占列，歌词全宽。
+                            if (!separate && hasCover && !settings.hideCover) {
+                                AnimatedContent(targetState = track?.id.orEmpty(),
+                                    transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "sideCover",
+                                    modifier = Modifier.size(coverSide)) {
+                                    Artwork(cover, coverSide,
+                                        modifier = Modifier.clip(RoundedCornerShape(20.dp)),
+                                        shape = RoundedCornerShape(20.dp))
+                                }
+                                Spacer(Modifier.width(12.dp))
+                            }
+                            LyricPane(
+                                modifier = Modifier.weight(1f).fillMaxSize(),
+                                doc = doc, active = active, pos = pos, listState = listState,
+                                settings = settings, lyricBody = lyricBody, lyricActive = lyricActive,
+                                gap = gap, wordSync = wordSync,
+                                onLongClick = { actionText = it },
+                            )
+                        }
                     }
                 }
             }
@@ -254,7 +292,7 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                         contentDescription = "收藏", tint = MaterialTheme.colorScheme.primary)
                 }
             }
-            Spacer(Modifier.height(gap))
+            Spacer(Modifier.height(gap * 0.6f))
 
             Slider(
                 value = preview ?: pos.toFloat(),
@@ -267,7 +305,7 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                 Text(((preview ?: pos.toFloat()).toLong()).asClock(), style = MaterialTheme.typography.labelSmall)
                 Text(duration.asClock(), style = MaterialTheme.typography.labelSmall)
             }
-            Spacer(Modifier.height(gap * 0.5f))
+            Spacer(Modifier.height(gap * 0.4f))
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically) {
@@ -295,26 +333,15 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                         else MaterialTheme.colorScheme.primary)
                 }
             }
-            Spacer(Modifier.height(gap * 0.5f))
+            Spacer(Modifier.height(gap * 0.4f))
 
-            // 次级动作横向滚动：窄屏不挤压，宽屏居中，避免比例失调。
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { vm.openLyricEditor() }) {
-                    Icon(Icons.Filled.Edit, contentDescription = "手动标注歌词（振假名）")
-                }
-                IconButton(onClick = { track?.let { vm.downloadTrack(it) } }) {
-                    Icon(Icons.Filled.Download, contentDescription = "下载当前歌曲到 音乐/NovaBeat")
-                }
-                IconButton(onClick = { if (track != null) vm.openAddToPlaylist() }) {
-                    Icon(Icons.Filled.PlaylistAdd, contentDescription = "加入歌单")
-                }
-                IconButton(onClick = { vm.openVolume() }) { Icon(Icons.Filled.VolumeUp, contentDescription = "音量") }
-                IconButton(onClick = { vm.openOutput() }) { Icon(Icons.Filled.Devices, contentDescription = "输出设备") }
-                Box {
+            // 七个等宽单元：不再横向滚动或挤成一团，左右完全对称。
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                EqualAction(Icons.Filled.Download, "下载到音乐目录") { track?.let { vm.downloadTrack(it) } }
+                EqualAction(Icons.Filled.PlaylistAdd, "加入歌单") { if (track != null) vm.openAddToPlaylist() }
+                EqualAction(Icons.Filled.VolumeUp, "音量") { vm.openVolume() }
+                EqualAction(Icons.Filled.Devices, "输出设备") { vm.openOutput() }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     IconButton(onClick = { speedOpen = true }) {
                         Text("%.2g×".format(vm.speed), style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary, maxLines = 1)
@@ -326,85 +353,175 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                         }
                     }
                 }
-                IconButton(onClick = { vm.toggleQueue() }) {
-                    Icon(Icons.Filled.QueueMusic, contentDescription = "播放队列")
+                EqualAction(Icons.Filled.QueueMusic, "播放队列") { vm.toggleQueue() }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    IconButton(onClick = { moreOpen = true }) {
+                        Icon(Icons.Filled.MoreHoriz, contentDescription = "更多歌词与封面操作")
+                    }
+                    DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                        DropdownMenuItem(text = { Text("导入歌词文件（LRC / TTML）") },
+                            leadingIcon = { Icon(Icons.Filled.AttachFile, contentDescription = null) },
+                            onClick = { moreOpen = false; importLyric.launch(arrayOf("*/*")) })
+                        DropdownMenuItem(text = { Text("手动编辑 / 振假名标注") },
+                            leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                            onClick = { moreOpen = false; vm.openLyricEditor() })
+                        DropdownMenuItem(text = { Text("复制当前歌词") },
+                            leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
+                            onClick = { moreOpen = false; vm.copyText(vm.lyrics) })
+                        DropdownMenuItem(text = { Text("保存歌词到文件") },
+                            leadingIcon = { Icon(Icons.Filled.Save, contentDescription = null) },
+                            onClick = {
+                                moreOpen = false
+                                saveLyric.launch("${(track?.title ?: "lyrics").take(40)}.lrc")
+                            })
+                        DropdownMenuItem(text = { Text("导入封面图片") },
+                            leadingIcon = { Icon(Icons.Filled.Photo, contentDescription = null) },
+                            onClick = { moreOpen = false; importCover.launch(arrayOf("image/*")) })
+                        DropdownMenuItem(
+                            text = { Text(if (settings.hideCover) "显示封面" else "隐藏封面") },
+                            leadingIcon = { Icon(Icons.Filled.VisibilityOff, contentDescription = null) },
+                            onClick = { moreOpen = false; vm.setHideCover(!settings.hideCover) },
+                        )
+                        if (track != null && vm.coverOverrides.containsKey(track.id)) {
+                            DropdownMenuItem(text = { Text("清除导入的封面") },
+                                onClick = { moreOpen = false; vm.clearCoverOverride(track.id) })
+                        }
+                    }
                 }
             }
             if (vm.downloadProgress != null) {
                 Text("正在保存到音乐目录 ${((vm.downloadProgress ?: 0f) * 100).toInt()}%",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
-            Spacer(Modifier.height(gap))
+            Spacer(Modifier.height(gap * 0.5f))
         }
+    }
+
+    // 长按歌词行：复制本行 / 复制全部 / 保存歌词。
+    actionText?.let { line ->
+        AlertDialog(
+            onDismissRequest = { actionText = null },
+            title = { Text("歌词操作") },
+            text = { Text(line, style = MaterialTheme.typography.bodyMedium, maxLines = 4) },
+            confirmButton = {
+                TextButton(onClick = { vm.copyText(line); actionText = null }) { Text("复制本行") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { vm.copyText(vm.lyrics); actionText = null }) { Text("复制全部") }
+                    TextButton(onClick = {
+                        actionText = null
+                        saveLyric.launch("${(track?.title ?: "lyrics").take(40)}.lrc")
+                    }) { Text("保存") }
+                }
+            },
+        )
     }
 }
 
 @Composable
+private fun EqualAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+        IconButton(onClick = onClick) { Icon(icon, contentDescription = label) }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun LyricPane(
     modifier: Modifier,
-    lines: List<Pair<Long, String>>,
+    doc: LyricDocument,
     active: Int,
     pos: Long,
     listState: androidx.compose.foundation.lazy.LazyListState,
-    showFurigana: Boolean,
+    settings: com.novabeat.music.data.settings.UserSettings,
     lyricBody: androidx.compose.ui.text.TextStyle,
     lyricActive: androidx.compose.ui.text.TextStyle,
     gap: androidx.compose.ui.unit.Dp,
-    lyricHeight: androidx.compose.ui.unit.Dp,
+    wordSync: Boolean,
+    onLongClick: (String) -> Unit,
 ) {
-    Box(modifier.height(lyricHeight)) {
-        if (lines.isEmpty()) {
+    val align = settings.lyricAlign
+    val textAlign = when (align) {
+        LyricAlign.START -> TextAlign.Start
+        LyricAlign.CENTER -> TextAlign.Center
+        LyricAlign.END -> TextAlign.End
+    }
+    Box(modifier) {
+        if (doc.lines.isEmpty()) {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("暂无歌词", style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("可用铅笔按钮手动粘贴歌词，并给汉字加振假名",
+                Text("可在「更多」里导入 LRC / TTML，或手动粘贴并加振假名",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             }
         } else {
             LazyColumn(
                 state = listState, modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(vertical = lyricHeight * 0.36f),
-                verticalArrangement = Arrangement.spacedBy(gap),
+                contentPadding = PaddingValues(vertical = 44.dp),
+                verticalArrangement = Arrangement.spacedBy(gap * 1.6f),
             ) {
-                itemsIndexed(lines, key = { i, _ -> i }) { index, line ->
+                itemsIndexed(doc.lines, key = { i, _ -> i }) { index, line ->
                     val isActive = index == active
                     val distance = abs(index - active)
-                    val alpha = when (distance) { 0 -> 1f; 1 -> 0.72f; 2 -> 0.46f; else -> 0.28f }
-                    val ratio = if (isActive) {
-                        val next = lines.getOrNull(index + 1)?.first ?: (line.first + 4000L)
-                        ((pos - line.first).toFloat() / (next - line.first).coerceAtLeast(1L)).coerceIn(0f, 1f)
-                    } else if (index < active) 1f else 0f
+                    val alpha = when (distance) { 0 -> 1f; 1 -> 0.78f; 2 -> 0.52f; else -> 0.32f }
                     val emphasis by animateFloatAsState(if (isActive) 1f else 0f,
                         animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f), label = "lyricEm")
                     val blurRadius = if (distance >= 2 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 1.1.dp else 0.dp
                     val style = if (isActive) lyricActive else lyricBody
-                    AnimatedContent(targetState = line.second,
-                        transitionSpec = { (slideInVertically { it / 3 } + fadeIn()) togetherWith fadeOut() },
-                        label = "lyricLine") { text ->
-                        Box(
-                            Modifier.fillMaxWidth().graphicsLayer {
-                                this.alpha = alpha
-                                scaleX = 0.96f + 0.04f * emphasis
-                                scaleY = 0.96f + 0.04f * emphasis
-                            }.then(if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            if (showFurigana) {
-                                // 振假名模式下用整行高亮：ruby 段落不适合逐字裁切，避免上下两层排版错位。
-                                RubyText(text, style,
-                                    if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    enabled = true)
-                            } else {
-                                Text(text, style = style, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Start, maxLines = 2)
-                                if (ratio > 0f) {
-                                    Text(text, style = style, color = MaterialTheme.colorScheme.primary,
-                                        textAlign = TextAlign.Start, maxLines = 2,
-                                        modifier = Modifier.drawWithContent {
-                                            clipRect(right = size.width * ratio) { this@drawWithContent.drawContent() }
-                                        })
-                                }
+                    val baseColor = if (isActive) MaterialTheme.colorScheme.onSurface
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                    val lineModifier = Modifier.fillMaxWidth()
+                        .combinedClickable(
+                            onClick = { /* 点击空白不跳转，避免误触 */ },
+                            onLongClick = { onLongClick(line.plainText) },
+                        )
+                        .graphicsLayer {
+                            this.alpha = alpha
+                            scaleX = 0.97f + 0.03f * emphasis
+                            scaleY = 0.97f + 0.03f * emphasis
+                        }
+                        .then(if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier)
+                        .padding(horizontal = 4.dp)
+
+                    AnimatedContent(targetState = line.plainText,
+                        transitionSpec = {
+                            if (settings.lyricAnimation == LyricAnimation.NONE)
+                                fadeIn(tween<Float>(0)) togetherWith
+                                    fadeOut(tween<Float>(0))
+                            else fadeIn() togetherWith fadeOut()
+                        }, label = "lyricLine") {
+                        Column(lineModifier, horizontalAlignment = when (align) {
+                            LyricAlign.START -> Alignment.Start
+                            LyricAlign.CENTER -> Alignment.CenterHorizontally
+                            LyricAlign.END -> Alignment.End
+                        }) {
+                            RubyText(
+                                text = line.plainText,
+                                style = style,
+                                color = baseColor,
+                                modifier = Modifier.fillMaxWidth(),
+                                segments = line.segments,
+                                rubyEnabled = settings.showFurigana,
+                                align = align,
+                                posMs = if (isActive && wordSync) pos else -1L,
+                                wordSync = wordSync,
+                                activeColor = MaterialTheme.colorScheme.primary,
+                            )
+                            if (settings.showRomaji && line.romaji.isNotBlank()) {
+                                Text(line.romaji, style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                    textAlign = textAlign, modifier = Modifier.fillMaxWidth())
+                            }
+                            if (line.translation.isNotBlank()) {
+                                Text(line.translation, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                    textAlign = textAlign, modifier = Modifier.fillMaxWidth())
                             }
                         }
                     }

@@ -69,6 +69,8 @@ import coil.compose.AsyncImage
 import com.novabeat.music.core.model.ThemeMode
 import com.novabeat.music.core.model.ThemePreset
 import com.novabeat.music.data.remote.BackupMusicApi
+import com.novabeat.music.core.model.LyricAlign
+import com.novabeat.music.core.model.LyricAnimation
 import com.novabeat.music.data.settings.LyricLayout
 import com.novabeat.music.data.settings.UserSettings
 import com.novabeat.music.ui.NovaBeatViewModel
@@ -167,8 +169,40 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
                 }
             }
             item {
-                SettingToggle("显示振假名", "把手动标注的假名小字排在汉字上方；不自动转换日文",
+                SettingToggle("显示振假名", "JLREQ 行间注：把 TTML Ruby 或手写假名排在基文上方；不自动转换日文",
                     s.showFurigana) { vm.setShowFurigana(it) }
+            }
+            item {
+                SettingToggle("显示罗马音", "优先用 TTML 音译轨；没有时由注音假名机械转写（不做汉字读音推断）",
+                    s.showRomaji) { vm.setShowRomaji(it) }
+            }
+            item {
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    Text("歌词对齐", style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LyricAlign.entries.forEach { a ->
+                            FilterChip(selected = s.lyricAlign == a, onClick = { vm.setLyricAlign(a) },
+                                label = { Text(when (a) {
+                                    LyricAlign.START -> "左对齐"; LyricAlign.CENTER -> "居中"; LyricAlign.END -> "右对齐"
+                                }) })
+                        }
+                    }
+                }
+            }
+            item {
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    Text("歌词动画", style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LyricAnimation.entries.forEach { a ->
+                            FilterChip(selected = s.lyricAnimation == a,
+                                onClick = { vm.setLyricAnimation(a) },
+                                label = { Text(a.label, maxLines = 1) })
+                        }
+                    }
+                    Text("逐字同步 / 逐字擦亮按音节级时间戳推进；没有逐字时间时退化为整行渐进点亮。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             item {
                 Column(Modifier.padding(vertical = 4.dp)) {
@@ -181,12 +215,18 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
                 }
             }
             item {
-                Text("振假名与歌词标注", style = MaterialTheme.typography.titleSmall,
+                SettingToggle("隐藏封面", "无封面或不想显示封面时不占封面列，歌词全宽；也可在播放页「更多」里导入本机图片",
+                    s.hideCover) { vm.setHideCover(it) }
+            }
+            item {
+                Text("歌词文件与标注", style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
             }
             item {
-                Text("在播放页点铅笔按钮可手动粘贴歌词。写法：漢字(かんじ)、漢字《かんじ》、漢字[かんじ]、"
-                    + "漢字{かんじ}。假名由你自己写，应用只负责排版，不做自动注音。",
+                Text("播放页「更多」可导入 .lrc / .ttml 文件、复制或保存歌词、导入封面。"
+                    + "TTML 支持行级与逐字时间、tts:ruby 四层注音、翻译轨与音译轨。"
+                    + "手写注音写法：漢字(かんじ)、漢字《かんじ》、漢字[かんじ]、漢字{かんじ}；"
+                    + "假名由你自己写，应用只负责排版，不做自动注音。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -247,7 +287,7 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
                     Text("支持作者", modifier = Modifier.weight(1f))
                 }
             }
-            item { Text("NovaBeat 27.5.0 · Material 3 Expressive",
+            item { Text("NovaBeat 27.6.0 · Material 3 Expressive",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             item { Spacer(Modifier.height(24.dp)) }
         }
@@ -667,8 +707,9 @@ fun LyricEditorDialog(vm: NovaBeatViewModel, onDismiss: () -> Unit) {
             Column {
                 Text("「${track.title}」", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
                 Spacer(Modifier.height(8.dp))
-                Text("支持 LRC 时间戳；给汉字加振假名：漢字(かんじ)、漢字《かんじ》、漢字[かんじ]。"
-                    + "留空保存则恢复在线歌词。",
+                Text("支持 LRC、增强 LRC 词级时间戳、TTML / Apple Music 风格 XML（行级与逐字时间、"
+                    + "tts:ruby 四层注音、翻译轨与音译轨）；手写振假名：漢字(かんじ)、漢字《かんじ》、"
+                    + "漢字[かんじ]、漢字{かんじ}。留空保存则恢复在线歌词。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))

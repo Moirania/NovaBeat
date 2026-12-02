@@ -59,6 +59,11 @@ NovaBeat 为音乐与播客融合的 Android 应用，从零重写，使用 Mate
 - 播放服务通知必须是 `NotificationCompat.MediaStyle` 且关联唯一 active 的 `MediaSessionCompat`，否则不会进入系统媒体控制。不得再退回自定义普通通知；移除 media3 `MediaSession` 以避免系统里出现两个媒体会话卡片。
 - `BackHandler` 必须按「子页面 → 主页」分层；主页两次返回（2 秒内）或确认框才退出，不得让系统手势一次跳桌面。
 - 播放页必须提供并排 / 分开两种歌词布局；歌词滚动用 `animateScrollBy` + `tween(userSetting)`，速度由用户设置，不得写死。
-- 振假名只支持用户手动标注（`漢字(かんじ)` 等四种写法），由 `RubyText` 排版，禁止声称自动日文注音；手动歌词按 trackId 覆盖在线歌词。
+- 歌词显示层必须以 `LyricSegment` / `LyricLine` 的音节结构为准，禁止退回「整行 String」。解析统一走 `LyricParser`：LRC、增强 LRC 词级时间戳、TTML（`<p begin/end>`、`<span begin/end>`、`tts:ruby` 四层 container/base/textContainer/text、`itunes:key` 翻译轨与音译轨）都要支持。
+- 振假名按 JLREQ 单字行间注规则排版：注文在基文上方居中、单元宽取 max(基文, 注文)、注文不跨相邻基字、只能在单元之间折行；`RubyText` 用自定义 `Layout` 实现，不得用普通 FlowRow 冒充。
+- 罗马音只做机械转写：优先 TTML 音译轨，其次把 Ruby 假名按修订 Hepburn 映射；**禁止**声称能自动推断汉字读音或做日文形态分析。
+- 逐字同步动画按音节 start/end 推进；没有逐字时间时才退化为按单元数均分整行进度。对齐（左/中/右）由用户设置，罗马音与振假名可分别开关。
+- 歌词文件导入用 SAF `OpenDocument`，保存用 `CreateDocument`，复制用系统剪贴板；长按歌词行必须给「复制本行 / 复制全部 / 保存」。手动歌词与导入封面按 trackId 存 Room，封面复制到应用私有目录。
+- 媒体会话封面必须裁成 320×320 方形再 `putBitmap(ALBUM_ART)`，并同时写 `ALBUM_ART_URI` / `DISPLAY_ICON_URI` / `DISPLAY_TITLE` / `DISPLAY_SUBTITLE`；大图走 Binder 会失败，非方形会被 1:1 媒体卡片裁切。通知渠道用 `IMPORTANCE_DEFAULT` 且关声音/震动，避免被 OEM 折叠进静默通知区。
 - 本地扫描优先使用用户通过 SAF 授权的目录树（`DocumentsContract` 遍历），未指定文件夹时才退回 MediaStore 全盘。
 - 在线接口只使用官方或用户明确提供的地址，并在文档中写明来源与使用限制。
