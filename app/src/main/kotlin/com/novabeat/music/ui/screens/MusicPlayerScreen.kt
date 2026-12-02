@@ -337,10 +337,10 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
 
             // 七个等宽单元：不再横向滚动或挤成一团，左右完全对称。
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                EqualAction(Icons.Filled.Download, "下载到音乐目录") { track?.let { vm.downloadTrack(it) } }
-                EqualAction(Icons.Filled.PlaylistAdd, "加入歌单") { if (track != null) vm.openAddToPlaylist() }
-                EqualAction(Icons.Filled.VolumeUp, "音量") { vm.openVolume() }
-                EqualAction(Icons.Filled.Devices, "输出设备") { vm.openOutput() }
+                EqualAction(Modifier.weight(1f), Icons.Filled.Download, "下载到音乐目录") { track?.let { vm.downloadTrack(it) } }
+                EqualAction(Modifier.weight(1f), Icons.Filled.PlaylistAdd, "加入歌单") { if (track != null) vm.openAddToPlaylist() }
+                EqualAction(Modifier.weight(1f), Icons.Filled.VolumeUp, "音量") { vm.openVolume() }
+                EqualAction(Modifier.weight(1f), Icons.Filled.Devices, "输出设备") { vm.openOutput() }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     IconButton(onClick = { speedOpen = true }) {
                         Text("%.2g×".format(vm.speed), style = MaterialTheme.typography.labelSmall,
@@ -353,7 +353,7 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                         }
                     }
                 }
-                EqualAction(Icons.Filled.QueueMusic, "播放队列") { vm.toggleQueue() }
+                EqualAction(Modifier.weight(1f), Icons.Filled.QueueMusic, "播放队列") { vm.toggleQueue() }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     IconButton(onClick = { moreOpen = true }) {
                         Icon(Icons.Filled.MoreHoriz, contentDescription = "更多歌词与封面操作")
@@ -421,11 +421,12 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
 
 @Composable
 private fun EqualAction(
+    modifier: Modifier,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     onClick: () -> Unit,
 ) {
-    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+    Box(modifier, contentAlignment = Alignment.Center) {
         IconButton(onClick = onClick) { Icon(icon, contentDescription = label) }
     }
 }
