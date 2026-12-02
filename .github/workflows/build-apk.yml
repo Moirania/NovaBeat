@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -67,6 +67,21 @@ jobs:
           name: novabeat-build-log
           path: build-output.log
           if-no-files-found: warn
+
+
+      - name: Publish log for debugging
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan ci-log
+          find . -mindepth 1 -maxdepth 1 ! -name '.git' ! -name 'build-output.log' -exec rm -rf {} +
+          git add -f build-output.log
+          git commit -m "ci: build log" || true
+          git push --force origin ci-log
 
       - name: Upload APK artifact
         if: always()
