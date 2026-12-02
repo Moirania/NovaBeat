@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -84,18 +84,3 @@ jobs:
 
 
 
-      - name: Publish APK for delivery
-        if: success()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -e
-          cp app/build/outputs/apk/release/*.apk /tmp/NovaBeat.apk
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout --orphan ci-asset
-          find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
-          cp /tmp/NovaBeat.apk ./NovaBeat.apk
-          git add -f NovaBeat.apk
-          git commit -m "ci: apk 27.7.0"
-          git push --force origin ci-asset
