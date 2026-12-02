@@ -38,9 +38,6 @@ android {
         }
     }
 
-    // 只保留手机主流 ABI；模拟器可用 debug 包。so 体积不大，但去掉 x86 能少一整套。
-    ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-
     packaging {
         resources {
             excludes += setOf(
