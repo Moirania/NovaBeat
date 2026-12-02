@@ -51,6 +51,7 @@ data class PlayerState(
     val repeat: RepeatMode = RepeatMode.OFF,
     val shuffle: Boolean = false,
     val sleepEndsAt: Long = 0L,
+    val volume: Float = 1.0f,
 )
 
 /**
@@ -205,6 +206,11 @@ class PlaybackService : Service() {
     }
     fun setRepeat(value: RepeatMode) { _state.value = _state.value.copy(repeat = value) }
     fun setShuffle(value: Boolean) { _state.value = _state.value.copy(shuffle = value) }
+    fun setVolume(value: Float) {
+        val v = value.coerceIn(0f, 1f)
+        player.volume = v
+        _state.value = _state.value.copy(volume = v)
+    }
     fun setSleep(minutes: Int) {
         _state.value = _state.value.copy(
             sleepEndsAt = if (minutes > 0) System.currentTimeMillis() + minutes * 60_000L else 0L

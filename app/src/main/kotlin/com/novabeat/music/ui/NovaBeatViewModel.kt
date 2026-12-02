@@ -41,6 +41,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     private val podcastRepo = graph.podcast
     private val library = graph.library
     private val settingsStore = graph.settings
+    private val downloads = graph.downloads
 
     private var service: PlaybackService? = null
     private var bound = false
@@ -67,6 +68,11 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     var selectedSource by mutableStateOf<MusicSource?>(null); private set
     var query by mutableStateOf(""); private set
     var showAddFeed by mutableStateOf(false); private set
+    var showAddToPlaylist by mutableStateOf(false); private set
+    var addTracksPlaylistId by mutableStateOf<String?>(null); private set
+    var showVolume by mutableStateOf(false); private set
+    var showOutput by mutableStateOf(false); private set
+    var volume by mutableStateOf(1.0f); private set
     var backupPlatform by mutableStateOf("qq"); private set
 
     var searchResults by mutableStateOf<List<Track>>(emptyList()); private set
@@ -76,6 +82,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     var subscriptions by mutableStateOf<List<Podcast>>(emptyList()); private set
     var episodes by mutableStateOf<List<Episode>>(emptyList()); private set
     var downloads by mutableStateOf<List<Episode>>(emptyList()); private set
+    var downloadedTracks by mutableStateOf<List<Track>>(emptyList()); private set
     var recent by mutableStateOf<List<Track>>(emptyList()); private set
     var history by mutableStateOf<List<Episode>>(emptyList()); private set
     var searchHistory by mutableStateOf<List<String>>(emptyList()); private set
@@ -130,6 +137,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun refreshLibrary() {
         favorites = library.favorites(); playlists = library.playlists()
         subscriptions = library.subscriptions(); downloads = library.downloads()
+        downloadedTracks = library.downloadedTracks()
         recent = library.recent(); history = library.history(); searchHistory = library.searchHistory()
     }
 
@@ -159,6 +167,15 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     fun closeDetail() { detailPodcast = null }
     fun openAddFeed() { showAddFeed = true }
     fun closeAddFeed() { showAddFeed = false }
+    fun openAddToPlaylist() { showAddToPlaylist = true }
+    fun closeAddToPlaylist() { showAddToPlaylist = false }
+    fun openAddTracks(playlistId: String) { addTracksPlaylistId = playlistId }
+    fun closeAddTracks() { addTracksPlaylistId = null }
+    fun openVolume() { showVolume = true }
+    fun closeVolume() { showVolume = false }
+    fun openOutput() { showOutput = true }
+    fun closeOutput() { showOutput = false }
+    fun changeVolume(v: Float) { volume = v.coerceIn(0f, 1f); service?.setVolume(volume) }
     fun chooseLibraryTab(t: LibraryTab) { libraryTab = t }
     fun chooseSearchTarget(t: SearchTarget) { searchTarget = t; if (query.isNotBlank()) search(query) }
     fun setSource(s: MusicSource?) { selectedSource = s }
@@ -195,9 +212,23 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 searchResults = results
                 if (results.isEmpty()) snack = "没有搜到内容，检查网络、换个关键词或切换音源"
+                else enrichCovers(k, results, s)
             } finally { searching = false }
         }
     }
+    /** 网易云搜索结果常缺 picUrl，异步补封面后原地更新列表，不虚构封面图。 */
+    private fun enrichCovers(keyword: String, results: List<Track>, s: UserSettings) = viewModelScope.launch {
+        val updated = results.toMutableList()
+        var changed = false
+        results.take(12).forEachIndexed { i, t ->
+            if (t.coverUrl.isBlank()) {
+                val c = runCatching { music.cover(t, s) }.getOrDefault("")
+                if (c.isNotBlank()) { updated[i] = t.copy(coverUrl = c); changed = true }
+            }
+        }
+        if (changed && query == keyword) searchResults = updated
+    }
+
     fun clearSearchHistory() = viewModelScope.launch { library.clearSearch(); searchHistory = emptyList() }
     fun removeSearch(word: String) = viewModelScope.launch { library.removeSearch(word); searchHistory = library.searchHistory() }
 
@@ -224,13 +255,15 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 snack = "取不到播放链接：版权受限或接口不可用。可切换音源、填写 Cookie，或换备用平台"
                 return@launch
             }
-            currentTrack = track.copy(url = urls.first())
+            val cover = if (track.coverUrl.isBlank()) runCatching { music.cover(track, s) }.getOrDefault("") else track.coverUrl
+            val withCover = track.copy(coverUrl = cover)
+            currentTrack = withCover.copy(url = urls.first())
             playOrPending(
                 PlayItem(track.id, track.title, track.artist, track.coverUrl, track.durationMs, false),
                 urls,
             )
             launch {
-                library.addRecent(track); recent = library.recent()
+                library.addRecent(withCover); recent = library.recent()
                 lyrics = runCatching { music.lyric(track, s) }.getOrDefault("")
             }
         }
@@ -290,10 +323,57 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         favorites = library.favorites()
     }
     fun createPlaylist(name: String) = viewModelScope.launch {
-        library.savePlaylist(Playlist("pl_${System.currentTimeMillis()}", name, trackIds = emptyList()))
-        playlists = library.playlists(); snack = "歌单已创建"
+        library.savePlaylist(Playlist("pl_${System.currentTimeMillis()}", name.trim().ifBlank { "新歌单" }, trackIds = emptyList()))
+        playlists = library.playlists(); snack = "歌单已创建，点「加歌」添加歌曲"
     }
     fun removePlaylist(id: String) = viewModelScope.launch { library.removePlaylist(id); playlists = library.playlists() }
+    fun addTrackToPlaylist(playlistId: String, track: Track) = viewModelScope.launch {
+        library.addTrackToPlaylist(playlistId, track)
+        playlists = library.playlists()
+        snack = "已加入歌单"
+    }
+    fun createPlaylistAndAdd(name: String, track: Track) = viewModelScope.launch {
+        val pl = Playlist("pl_${System.currentTimeMillis()}", name.trim().ifBlank { "新歌单" }, trackIds = listOf(track.id))
+        library.savePlaylist(pl)
+        playlists = library.playlists()
+        snack = "已新建歌单并加入"
+    }
+
+    /** 选歌候选：最近播放、本地、收藏、下载、搜索结果去重。 */
+    val candidateTracks: List<Track> get() =
+        (recent + localTracks + favorites + downloadedTracks + searchResults).distinctBy { it.id }
+
+    /** 歌曲下载：解析真实直链后存到应用私有目录，离线播放直接走 file://。 */
+    fun downloadTrack(track: Track) = viewModelScope.launch {
+        downloadProgress = 0f
+        val s = settingsStore.settings.first()
+        var urls = withTimeoutOrNull(13_000) { music.resolveUrls(track, s) }.orEmpty()
+        if (urls.isEmpty()) urls = withTimeoutOrNull(13_000) { music.resolveByQuery(track.title, track.artist, s) }.orEmpty()
+        if (urls.isEmpty()) {
+            downloadProgress = null
+            snack = "下载失败：取不到播放链接，切换音源或填写 Cookie 再试"
+            return@launch
+        }
+        val key = "song_${track.id.hashCode()}"
+        val r = downloads.download(urls.first(), key) { downloadProgress = it }
+        r.fold(
+            onSuccess = { path ->
+                val cover = if (track.coverUrl.isBlank()) runCatching { music.cover(track, s) }.getOrDefault("") else track.coverUrl
+                library.addTrackDownload(track.copy(url = path, coverUrl = cover, isLocal = true))
+                downloadedTracks = library.downloadedTracks()
+                snack = "已下载「${track.title}」，可在音乐库离线播放"
+            },
+            onFailure = { snack = "下载失败：${it.message?.take(50) ?: "网络不可用"}" }
+        )
+        downloadProgress = null
+    }
+
+    fun removeTrackDownload(track: Track) = viewModelScope.launch {
+        downloads.delete("song_${track.id.hashCode()}")
+        library.removeTrackDownload(track.id)
+        downloadedTracks = library.downloadedTracks()
+        snack = "已删除下载"
+    }
 
     // ---- 播客 ----
     fun loadEpisodes(p: Podcast) = viewModelScope.launch {

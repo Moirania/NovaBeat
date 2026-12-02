@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.FilterChip
@@ -76,6 +77,9 @@ fun LibraryScreen(vm: NovaBeatViewModel) {
                             Text("${pl.trackIds.size} 首", style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        IconButton(onClick = { vm.openAddTracks(pl.id) }) {
+                            Icon(Icons.Filled.Add, contentDescription = "给 ${pl.name} 添加歌曲")
+                        }
                         IconButton(onClick = { vm.removePlaylist(pl.id) }) {
                             Icon(Icons.Filled.Delete, contentDescription = "删除歌单 ${pl.name}")
                         }
@@ -104,7 +108,28 @@ fun LibraryScreen(vm: NovaBeatViewModel) {
                 if (vm.downloadProgress != null) {
                     item { InlineStatus(InlineMode.LOADING, "正在下载 ${((vm.downloadProgress ?: 0f) * 100).toInt()}%") }
                 }
-                if (vm.downloads.isEmpty()) item { InlineStatus(InlineMode.EMPTY, "还没有下载。节目详情里点下载图标即可离线收听。") }
+                if (vm.downloadedTracks.isNotEmpty()) {
+                    item { SectionHeader("已下载歌曲") }
+                    items(vm.downloadedTracks, key = { "dt_${it.id}" }) { t ->
+                        Row(Modifier.fillMaxWidth().heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Artwork(t.coverUrl, 56.dp); Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(t.title, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                                Text("已下载 · 可离线", style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary)
+                            }
+                            IconButton(onClick = { vm.playTrack(t, vm.downloadedTracks) }) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = "播放 ${t.title}")
+                            }
+                            IconButton(onClick = { vm.removeTrackDownload(t) }) {
+                                Icon(Icons.Filled.Delete, contentDescription = "删除下载 ${t.title}")
+                            }
+                        }
+                    }
+                    item { SectionHeader("已下载播客单集") }
+                }
+                if (vm.downloads.isEmpty() && vm.downloadedTracks.isEmpty())
+                    item { InlineStatus(InlineMode.EMPTY, "还没有下载。搜索结果或播放页点下载图标，节目详情里也可下载单集。") }
                 else items(vm.downloads, key = { it.id }) { e ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
                         Artwork(e.coverUrl, 56.dp); Spacer(Modifier.width(12.dp))

@@ -54,6 +54,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.novabeat.music.core.model.Destination
 import com.novabeat.music.ui.components.MiniPlayer
 import com.novabeat.music.ui.screens.AddFeedDialog
+import com.novabeat.music.ui.screens.AddToPlaylistDialog
+import com.novabeat.music.ui.screens.AddTracksDialog
+import com.novabeat.music.ui.screens.VolumeDialog
+import com.novabeat.music.ui.screens.OutputDialog
 import com.novabeat.music.ui.screens.DiscoverScreen
 import com.novabeat.music.ui.screens.HomeScreen
 import com.novabeat.music.ui.screens.LibraryScreen
@@ -136,6 +140,10 @@ fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
             if (showSettings) SettingsSheet(vm, { showSettings = false }, { vm.openSponsor() })
             if (vm.showQueue) QueueSheet(vm) { vm.closeQueue() }
             if (vm.showAddFeed) AddFeedDialog(vm) { vm.closeAddFeed() }
+            if (vm.showAddToPlaylist) AddToPlaylistDialog(vm) { vm.closeAddToPlaylist() }
+            if (vm.addTracksPlaylistId != null) AddTracksDialog(vm) { vm.closeAddTracks() }
+            if (vm.showVolume) VolumeDialog(vm) { vm.closeVolume() }
+            if (vm.showOutput) OutputDialog(vm) { vm.closeOutput() }
         }
     }
 }

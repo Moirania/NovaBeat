@@ -31,6 +31,7 @@ object RecordKind {
     const val HISTORY = "history"
     const val PROGRESS = "progress"
     const val SEARCH = "search"
+    const val TRACK_DOWNLOAD = "track_download"
 }
 
 @Dao
@@ -46,6 +47,9 @@ interface LocalRecordDao {
 
     @Query("DELETE FROM local_records WHERE key = :key")
     suspend fun delete(key: String)
+
+    @Query("DELETE FROM local_records WHERE key = :key AND kind = :kind")
+    suspend fun deleteOfKind(key: String, kind: String)
 
     @Query("DELETE FROM local_records WHERE kind = :kind")
     suspend fun clearKind(kind: String)

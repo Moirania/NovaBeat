@@ -1,6 +1,9 @@
 package com.novabeat.music.ui.screens
 
+import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.provider.Settings
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,6 +68,8 @@ import com.novabeat.music.data.remote.BackupMusicApi
 import com.novabeat.music.data.settings.UserSettings
 import com.novabeat.music.ui.NovaBeatViewModel
 import com.novabeat.music.ui.components.TrackRow
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.VolumeUp
 
 private fun seedColor(hex: String): Color = runCatching {
     val t = hex.removePrefix("#")
@@ -91,7 +97,7 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
             item { Text("设置", style = MaterialTheme.typography.headlineSmallEmphasized) }
             item { GroupLabel("个人资料") }
             item { ProfileBlock(s, onPick = { avatarLauncher.launch("image/*") }, onClear = { vm.setAvatarUri("") }) }
-            item { Field("显示名称", s.displayName, "留空则显示 NovaBeat") { vm.setDisplayName(it) } }
+            item { NameField(s.displayName) { vm.setDisplayName(it) } }
             item { GroupLabel("外观") }
             items(ThemeMode.entries.toList(), key = { it.name }) { mode ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -230,6 +236,204 @@ private fun CustomSeedBlock(s: UserSettings, onApply: (String) -> Unit) {
             placeholder = { Text(hint, style = MaterialTheme.typography.bodySmall) },
             singleLine = true, modifier = Modifier.fillMaxWidth())
     }
+}
+
+/** 昵称不再逐字写盘：本地编辑 + 明确保存，避免 DataStore 回写把输入打断。 */
+@Composable
+private fun NameField(current: String, onSave: (String) -> Unit) {
+    var text by remember(current) { mutableStateOf(current) }
+    Column(Modifier.padding(vertical = 4.dp)) {
+        Text("显示名称", style = MaterialTheme.typography.titleSmall)
+        OutlinedTextField(value = text, onValueChange = { text = it },
+            placeholder = { Text("留空则显示 NovaBeat", style = MaterialTheme.typography.bodySmall) },
+            singleLine = true, modifier = Modifier.fillMaxWidth())
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("主页预览：${text.ifBlank { "NovaBeat" }}", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Button(onClick = { onSave(text.trim()) }) { Text("保存", maxLines = 1) }
+        }
+    }
+}
+
+/** 把当前歌曲加入已有歌单，或新建歌单并加入。 */
+@Composable
+fun AddToPlaylistDialog(vm: NovaBeatViewModel, onDismiss: () -> Unit) {
+    val track = vm.currentTrack ?: return
+    var newName by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("加入歌单") },
+        text = {
+            Column {
+                Text("「${track.title}」", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                Spacer(Modifier.height(8.dp))
+                if (vm.playlists.isEmpty()) {
+                    Text("还没有歌单，可以直接新建一个并加入。", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    LazyColumn(Modifier.heightIn(max = 240.dp)) {
+                        items(vm.playlists, key = { it.id }) { pl ->
+                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .clickable(role = Role.Button) {
+                                    vm.addTrackToPlaylist(pl.id, track); vm.closeAddToPlaylist(); onDismiss()
+                                }, verticalAlignment = Alignment.CenterVertically) {
+                                Text(pl.name, style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1, modifier = Modifier.weight(1f))
+                                Text("${pl.trackIds.size} 首", style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(value = newName, onValueChange = { newName = it },
+                    placeholder = { Text("新歌单名称", style = MaterialTheme.typography.bodySmall) },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                vm.createPlaylistAndAdd(newName, track); vm.closeAddToPlaylist(); onDismiss()
+            }) { Text("新建并加入", maxLines = 1) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", maxLines = 1) } },
+    )
+}
+
+/** 音乐库里给歌单批量加歌：候选来自最近播放、本地、收藏、下载与搜索结果。 */
+@Composable
+fun AddTracksDialog(vm: NovaBeatViewModel, onDismiss: () -> Unit) {
+    val plId = vm.addTracksPlaylistId ?: return
+    val pl = vm.playlists.firstOrNull { it.id == plId }
+    var added by remember { mutableStateOf(0) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("给「${pl?.name ?: "歌单"}」加歌") },
+        text = {
+            Column {
+                Text("点一首即加入，可连续添加。", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                if (vm.candidateTracks.isEmpty()) {
+                    Text("还没有可选歌曲。先去搜索、扫描本地音乐或播放几首。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                        items(vm.candidateTracks, key = { it.id }) { t ->
+                            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                                .clickable(role = Role.Button) {
+                                    vm.addTrackToPlaylist(plId, t); added++
+                                }, verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(t.title, style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis)
+                                    Text(t.artist.ifBlank { t.source.label }, style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                }
+                                Icon(Icons.Filled.Add, contentDescription = "加入 ${t.title}",
+                                    tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+                if (added > 0) Text("本次已加入 $added 首", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary)
+            }
+        },
+        confirmButton = { Button(onClick = { vm.closeAddTracks(); onDismiss() }) { Text("完成", maxLines = 1) } },
+        dismissButton = { TextButton(onClick = { vm.closeAddTracks(); onDismiss() }) { Text("关闭", maxLines = 1) } },
+    )
+}
+
+/** 音量：直接调播放器增益，并给出系统音量入口。 */
+@Composable
+fun VolumeDialog(vm: NovaBeatViewModel, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val audio = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    val max = remember { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+    val current = remember { audio.getStreamVolume(AudioManager.STREAM_MUSIC) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("音量") },
+        text = {
+            Column {
+                Text("应用内增益 ${(vm.volume * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium)
+                Slider(value = vm.volume, onValueChange = { vm.changeVolume(it) }, valueRange = 0f..1f)
+                Text("系统媒体音量 $current / $max", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = {
+                    runCatching { context.startActivity(Intent(Settings.ACTION_SOUND_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }) { Text("打开系统声音设置", maxLines = 1) }
+            }
+        },
+        confirmButton = { Button(onClick = { vm.changeVolume(1f); onDismiss() }) { Text("恢复 100%", maxLines = 1) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭", maxLines = 1) } },
+    )
+}
+
+/** 输出设备：列出真实设备，蓝牙跳转系统设置，扬声器走 AudioManager。 */
+@Composable
+fun OutputDialog(vm: NovaBeatViewModel, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val audio = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    val devices = remember {
+        audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map {
+            val type = it.type
+            val label = when (type) {
+                AudioManager.DEVICE_OUT_BUILTIN_SPEAKER -> "内置扬声器"
+                AudioManager.DEVICE_OUT_WIRED_HEADSET, AudioManager.DEVICE_OUT_WIRED_HEADPHONES -> "有线耳机"
+                AudioManager.DEVICE_OUT_BLUETOOTH_A2DP, AudioManager.DEVICE_OUT_BLUETOOTH_SCO,
+                AudioManager.DEVICE_OUT_BLUETOOTH_SCO_HEADSET, AudioManager.DEVICE_OUT_BLE_HEADSET,
+                AudioManager.DEVICE_OUT_BLE_SPEAKER -> "蓝牙音频"
+                AudioManager.DEVICE_OUT_USB_DEVICE, AudioManager.DEVICE_OUT_USB_HEADSET -> "USB 音频"
+                AudioManager.DEVICE_OUT_HDMI, AudioManager.DEVICE_OUT_HDMI_ARC -> "HDMI 音频"
+                else -> "输出设备 ${it.productName}"
+            }
+            type to label
+        }.distinctBy { it.second }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("输出设备") },
+        text = {
+            Column {
+                if (devices.isEmpty()) Text("没有检测到输出设备。", style = MaterialTheme.typography.bodySmall)
+                devices.forEach { (type, label) ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .clickable(role = Role.Button) {
+                            when {
+                                label == "蓝牙音频" -> {
+                                    runCatching {
+                                        context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    }
+                                    vm.notify("在系统蓝牙设置里连接设备后，音频会自动切过去")
+                                }
+                                label == "内置扬声器" -> {
+                                    @Suppress("DEPRECATION")
+                                    if (!audio.isSpeakerphoneOn) audio.isSpeakerphoneOn = true
+                                    vm.notify("已切到内置扬声器")
+                                }
+                                else -> vm.notify("$label 由系统自动路由")
+                            }
+                            onDismiss()
+                        }, verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.VolumeUp, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Text(label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("媒体输出由系统路由，应用只做展示与切换引导，不接管蓝牙连接。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭", maxLines = 1) } },
+    )
 }
 
 

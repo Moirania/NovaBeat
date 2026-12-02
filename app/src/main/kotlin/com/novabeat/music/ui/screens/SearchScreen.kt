@@ -25,13 +25,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -46,12 +47,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.novabeat.music.core.model.MusicSource
 import com.novabeat.music.core.model.SearchTarget
-import com.novabeat.music.data.remote.BackupMusicApi
 import com.novabeat.music.ui.NovaBeatViewModel
 import com.novabeat.music.ui.components.InlineMode
 import com.novabeat.music.ui.components.InlineStatus
 import com.novabeat.music.ui.components.SectionHeader
-import com.novabeat.music.ui.components.TrackRow
 
 @Composable
 fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
@@ -103,15 +102,6 @@ fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                 }
             }
         }
-        item { SectionHeader("备用音源平台") }
-        item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(BackupMusicApi.PLATFORMS, key = { it.first }) { (code, label) ->
-                    FilterChip(selected = vm.backupPlatform == code, onClick = { vm.setBackupPlatform(code) },
-                        label = { Text(label, style = chipTone, maxLines = 1) })
-                }
-            }
-        }
         if (vm.query.isBlank()) {
             item { SectionHeader("搜索历史", "清空") { vm.clearSearchHistory() } }
             if (vm.searchHistory.isEmpty()) {
@@ -153,8 +143,34 @@ fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                 }
             }
         } else {
+            // 只保留一个搜索输入框；输入时显示历史记录，可点可单条删除。
+            item { SectionHeader("搜索历史", "清空") { vm.clearSearchHistory() } }
             item {
-                TextButton(onClick = { vm.search() }) { Text("搜索「${vm.query}」", maxLines = 1) }
+                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                    .clickable(role = Role.Button) { vm.search() },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Search, contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text("搜索「${vm.query}」", style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.primary, maxLines = 1,
+                        modifier = Modifier.weight(1f))
+                }
+            }
+            if (vm.searchHistory.isEmpty()) {
+                item { InlineStatus(InlineMode.EMPTY, "还没有搜索历史，检索一次后会记在这里。") }
+            } else {
+                items(vm.searchHistory.take(6), key = { "hist_$it" }) { word ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                        .clickable(role = Role.Button) { vm.updateQuery(word); vm.search(word) },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(word, style = MaterialTheme.typography.bodyLarge, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { vm.removeSearch(word) }) {
+                            Icon(Icons.Filled.Close, contentDescription = "删除搜索记录 $word")
+                        }
+                    }
+                }
             }
             if (vm.resolving) {
                 item { InlineStatus(InlineMode.LOADING, "正在解析播放链接…") }
@@ -171,7 +187,11 @@ fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                 item { InlineStatus(InlineMode.EMPTY, "没有搜到内容，换个关键词或切换音源试试。") }
             } else {
                 items(vm.searchResults, key = { it.id }) { t ->
-                    TrackRow(t, { vm.playTrack(t, vm.searchResults) })
+                    TrackRow(t, { vm.playTrack(t, vm.searchResults) }, trailing = {
+                        IconButton(onClick = { vm.downloadTrack(t) }) {
+                            Icon(Icons.Filled.Download, contentDescription = "下载 ${t.title}")
+                        }
+                    })
                 }
             }
         }

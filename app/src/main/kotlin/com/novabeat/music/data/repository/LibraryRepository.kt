@@ -24,25 +24,45 @@ class LibraryRepository(private val dao: LocalRecordDao, private val gson: Gson)
         runCatching { gson.fromJson(it.payload, Track::class.java) }.getOrNull()
     }
     suspend fun addFavorite(track: Track) = put(RecordKind.FAVORITE, track.id, track)
-    suspend fun removeFavorite(id: String) = withContext(Dispatchers.IO) { dao.delete(id) }
+    suspend fun removeFavorite(id: String) = withContext(Dispatchers.IO) { dao.deleteOfKind(id, RecordKind.FAVORITE) }
 
     suspend fun playlists(): List<Playlist> = raw(RecordKind.PLAYLIST).mapNotNull {
         runCatching { gson.fromJson(it.payload, Playlist::class.java) }.getOrNull()
     }
     suspend fun savePlaylist(playlist: Playlist) = put(RecordKind.PLAYLIST, playlist.id, playlist)
-    suspend fun removePlaylist(id: String) = withContext(Dispatchers.IO) { dao.delete(id) }
+    suspend fun removePlaylist(id: String) = withContext(Dispatchers.IO) { dao.deleteOfKind(id, RecordKind.PLAYLIST) }
+    suspend fun playlist(id: String): Playlist? = withContext(Dispatchers.IO) {
+        dao.byKey(id)?.let { runCatching { gson.fromJson(it.payload, Playlist::class.java) }.getOrNull() }
+    }
+    suspend fun addTrackToPlaylist(id: String, track: Track) {
+        val pl = playlist(id) ?: return
+        if (pl.trackIds.contains(track.id)) return
+        savePlaylist(pl.copy(trackIds = pl.trackIds + track.id))
+    }
+    suspend fun playlistTracks(id: String): List<Track> {
+        val pl = playlist(id) ?: return emptyList()
+        val all = (favorites() + recent() + downloadedTracks()).associateBy { it.id }
+        return pl.trackIds.mapNotNull { all[it] }
+    }
 
     suspend fun subscriptions(): List<Podcast> = raw(RecordKind.SUBSCRIPTION).mapNotNull {
         runCatching { gson.fromJson(it.payload, Podcast::class.java) }.getOrNull()
     }
     suspend fun subscribe(podcast: Podcast) = put(RecordKind.SUBSCRIPTION, podcast.id, podcast.copy(subscribed = true))
-    suspend fun unsubscribe(id: String) = withContext(Dispatchers.IO) { dao.delete(id) }
+    suspend fun unsubscribe(id: String) = withContext(Dispatchers.IO) { dao.deleteOfKind(id, RecordKind.SUBSCRIPTION) }
 
     suspend fun downloads(): List<Episode> = raw(RecordKind.DOWNLOAD).mapNotNull {
         runCatching { gson.fromJson(it.payload, Episode::class.java) }.getOrNull()
     }
     suspend fun addDownload(episode: Episode) = put(RecordKind.DOWNLOAD, episode.id, episode)
-    suspend fun removeDownload(id: String) = withContext(Dispatchers.IO) { dao.delete(id) }
+    suspend fun removeDownload(id: String) = withContext(Dispatchers.IO) { dao.deleteOfKind(id, RecordKind.DOWNLOAD) }
+
+    /** 歌曲离线下载：Track.url 指向应用私有文件，播放时 resolveUrls 直接返回。 */
+    suspend fun downloadedTracks(): List<Track> = raw(RecordKind.TRACK_DOWNLOAD).mapNotNull {
+        runCatching { gson.fromJson(it.payload, Track::class.java) }.getOrNull()
+    }
+    suspend fun addTrackDownload(track: Track) = put(RecordKind.TRACK_DOWNLOAD, track.id, track)
+    suspend fun removeTrackDownload(id: String) = withContext(Dispatchers.IO) { dao.deleteOfKind(id, RecordKind.TRACK_DOWNLOAD) }
 
     suspend fun recent(): List<Track> = raw(RecordKind.RECENT).mapNotNull {
         runCatching { gson.fromJson(it.payload, Track::class.java) }.getOrNull()
@@ -59,7 +79,7 @@ class LibraryRepository(private val dao: LocalRecordDao, private val gson: Gson)
     }
     suspend fun addSearch(word: String) = put(RecordKind.SEARCH, word, word)
     suspend fun clearSearch() = withContext(Dispatchers.IO) { dao.clearKind(RecordKind.SEARCH) }
-    suspend fun removeSearch(word: String) = withContext(Dispatchers.IO) { dao.delete(word) }
+    suspend fun removeSearch(word: String) = withContext(Dispatchers.IO) { dao.deleteOfKind(word, RecordKind.SEARCH) }
 
     suspend fun progress(episodeId: String): Long = withContext(Dispatchers.IO) {
         dao.byKey("progress_$episodeId")?.payload?.toLongOrNull() ?: 0L

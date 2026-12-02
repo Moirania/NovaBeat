@@ -81,9 +81,12 @@ fun HomeScreen(vm: NovaBeatViewModel, onSettings: () -> Unit) {
                     }
                 }
                 Spacer(Modifier.width(10.dp))
-                Text("NovaBeat", style = MaterialTheme.typography.titleLargeEmphasized,
-                    color = MaterialTheme.colorScheme.primary, maxLines = 1)
-                Spacer(Modifier.weight(1f))
+                Text(settings.displayName.ifBlank { "NovaBeat" },
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                    color = MaterialTheme.colorScheme.primary, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
                 IconButton(onClick = { vm.openSearch() }) { Icon(Icons.Filled.Search, contentDescription = "搜索") }
                 IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, contentDescription = "设置") }
                 IconButton(onClick = { vm.select(Destination.LIBRARY) }) {

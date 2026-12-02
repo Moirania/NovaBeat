@@ -70,7 +70,9 @@ class NeteaseApi {
                 val cover = listOf(
                     albumObj?.optString("picUrl").orEmpty(),
                     albumObj?.optString("img1v1Url").orEmpty(),
-                ).firstOrNull { it.startsWith("http") }?.let { Http.https(it) }.orEmpty()
+                    o.optString("picUrl"),
+                ).firstOrNull { it.startsWith("http") || it.startsWith("//") }
+                    ?.let { if (it.startsWith("//")) "https:$it" else Http.https(it) }.orEmpty()
                 val id = o.optLong("id", 0L)
                 if (id == 0L) return@mapNotNull null
                 Track(
@@ -91,7 +93,11 @@ class NeteaseApi {
             val raw = Http.get("$BASE/api/song/detail?id=$id&ids=%5B$id%5D", headers(cookie))
             val arr = JSONObject(raw).optJSONArray("songs") ?: return@withContext ""
             val pic = arr.optJSONObject(0)?.optJSONObject("album")?.optString("picUrl").orEmpty()
-            if (pic.startsWith("http")) Http.https(pic) else ""
+            when {
+                pic.startsWith("//") -> "https:$pic"
+                pic.startsWith("http") -> Http.https(pic)
+                else -> ""
+            }
         }.getOrDefault("")
     }
 
