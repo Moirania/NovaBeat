@@ -2,6 +2,7 @@ package com.novabeat.music.ui.screens
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.provider.Settings
 import android.graphics.BitmapFactory
@@ -382,13 +383,13 @@ fun OutputDialog(vm: NovaBeatViewModel, onDismiss: () -> Unit) {
         audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map {
             val type = it.type
             val label = when (type) {
-                AudioManager.DEVICE_OUT_BUILTIN_SPEAKER -> "内置扬声器"
-                AudioManager.DEVICE_OUT_WIRED_HEADSET, AudioManager.DEVICE_OUT_WIRED_HEADPHONES -> "有线耳机"
-                AudioManager.DEVICE_OUT_BLUETOOTH_A2DP, AudioManager.DEVICE_OUT_BLUETOOTH_SCO,
-                AudioManager.DEVICE_OUT_BLUETOOTH_SCO_HEADSET, AudioManager.DEVICE_OUT_BLE_HEADSET,
-                AudioManager.DEVICE_OUT_BLE_SPEAKER -> "蓝牙音频"
-                AudioManager.DEVICE_OUT_USB_DEVICE, AudioManager.DEVICE_OUT_USB_HEADSET -> "USB 音频"
-                AudioManager.DEVICE_OUT_HDMI, AudioManager.DEVICE_OUT_HDMI_ARC -> "HDMI 音频"
+                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "内置扬声器"
+                AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "有线耳机"
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET,
+                AudioDeviceInfo.TYPE_BLE_SPEAKER -> "蓝牙音频"
+                AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET -> "USB 音频"
+                AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_HDMI_ARC -> "HDMI 音频"
                 else -> "输出设备 ${it.productName}"
             }
             type to label
