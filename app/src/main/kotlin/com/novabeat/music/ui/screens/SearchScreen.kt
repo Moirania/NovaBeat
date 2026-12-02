@@ -1,6 +1,8 @@
 package com.novabeat.music.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -198,28 +201,31 @@ fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
             } else if (vm.searchResults.isEmpty()) {
                 item { InlineStatus(InlineMode.EMPTY, "没有搜到内容，换个关键词或切换音源试试。") }
             } else {
-                item(key = "results_${vm.query}_${vm.searchResults.size}") {
-                    // 容器形变过渡：结果像从搜索框展开的一块饼干，缩放 + 上滑 + 淡入。
+                // 每一行都从「未展开」状态开始，错相做容器形变：缩放 + 上滑 + 淡入，
+                // 视觉上像从搜索框剥出一块块饼干，而不是整页静态音波柱。
+                itemsIndexed(vm.searchResults,
+                    key = { _, t -> "r_${vm.query}_${t.id}" }) { index, t ->
+                    val reveal = remember(t.id, vm.query) {
+                        MutableTransitionState(false).apply { targetState = true }
+                    }
                     AnimatedVisibility(
-                        visible = true,
-                        enter = scaleIn(initialScale = 0.94f) + slideInVertically { it / 5 } + fadeIn(),
+                        visibleState = reveal,
+                        enter = scaleIn(initialScale = 0.94f, animationSpec = tween(260)) +
+                            slideInVertically(tween(260)) { it / 4 } +
+                            fadeIn(tween(220, delayMillis = (index % 6) * 35)),
                         exit = fadeOut(),
                     ) {
-                        Column {
-                            vm.searchResults.forEach { t ->
-                                TrackRow(t, { vm.playTrack(t, vm.searchResults) }, trailing = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (vm.resolvingId == t.id) {
-                                            CookieLoadingGlyph(28.dp)
-                                            Spacer(Modifier.width(6.dp))
-                                        }
-                                        IconButton(onClick = { vm.downloadTrack(t) }) {
-                                            Icon(Icons.Filled.Download, contentDescription = "下载 ${t.title}")
-                                        }
-                                    }
-                                })
+                        TrackRow(t, { vm.playTrack(t, vm.searchResults) }, trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (vm.resolvingId == t.id) {
+                                    CookieLoadingGlyph(28.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                IconButton(onClick = { vm.downloadTrack(t) }) {
+                                    Icon(Icons.Filled.Download, contentDescription = "下载 ${t.title}")
+                                }
                             }
-                        }
+                        })
                     }
                 }
             }

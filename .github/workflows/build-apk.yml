@@ -59,13 +59,7 @@ jobs:
           done < ci-errors.txt
           echo "=== tail ==="
           tail -80 build-output.log || true
-          # 把关键上下文也发成 annotation，便于远程定位非 e: 开头的 Gradle/R8 错误
-          grep -n -i -E 'error|exception|failed|caused by|a problem|what went wrong|missing|unresolved' build-output.log | tail -60 > ci-context.txt || true
-          while IFS= read -r line; do
-            [ -z "$line" ] && continue
-            line="${line//%/%25}"
-            printf '::error::%s\n' "$line"
-          done < ci-context.txt
+          tail -80 build-output.log || true
 
       - name: Upload build log
         if: always()
@@ -85,6 +79,7 @@ jobs:
           if-no-files-found: warn
 
 
+
       - name: Publish APK for delivery
         if: success()
         env:
@@ -100,19 +95,3 @@ jobs:
           git add -f NovaBeat.apk
           git commit -m "ci: apk 27.3.0"
           git push --force origin ci-asset
-
-      - name: Publish build log for remote diagnosis
-        if: always()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -e
-          cp build-output.log /tmp/build-output.log
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout --orphan ci-log
-          find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
-          cp /tmp/build-output.log ./build-output.log
-          git add -f build-output.log
-          git commit -m "ci: build log"
-          git push --force origin ci-log
