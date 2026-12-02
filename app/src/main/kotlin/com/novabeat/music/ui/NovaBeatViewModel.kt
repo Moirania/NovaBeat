@@ -23,6 +23,7 @@ import com.novabeat.music.core.model.ThemeMode
 import com.novabeat.music.core.model.ThemePreset
 import com.novabeat.music.core.model.Track
 import com.novabeat.music.data.remote.Http
+import com.novabeat.music.data.settings.LyricLayout
 import com.novabeat.music.data.settings.UserSettings
 import com.novabeat.music.di.AppGraph
 import com.novabeat.music.service.PlayItem
@@ -30,11 +31,13 @@ import com.novabeat.music.service.PlaybackService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
 
@@ -51,6 +54,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     private var pending: Pair<PlayItem, List<String>>? = null
     /** 本次启动内已解析过的直链，二次点同一首歌零延迟。 */
     private val resolvedCache = LinkedHashMap<String, List<String>>(64, 0.75f, true)
+    /** 播放失败时每首歌只允许自动换源重试一次，避免错误风暴里无限循环。 */
+    private val fallbackTried = HashSet<String>()
 
     private val _settings = MutableStateFlow(UserSettings())
     val settings: StateFlow<UserSettings> = _settings.asStateFlow()
@@ -79,6 +84,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     var addTracksPlaylistId by mutableStateOf<String?>(null); private set
     var showVolume by mutableStateOf(false); private set
     var showOutput by mutableStateOf(false); private set
+    var showExitConfirm by mutableStateOf(false); private set
+    var showLyricEditor by mutableStateOf(false); private set
     var volume by mutableStateOf(1.0f); private set
     var backupPlatform by mutableStateOf("qq"); private set
 
@@ -120,7 +127,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 s.setSpeed(speed); s.setRepeat(repeat); s.setShuffle(shuffle)
                 viewModelScope.launch { s.state.collect { st -> isPlaying = st.playing; durationMs = st.durationMs } }
                 viewModelScope.launch { s.progress.collect { _progress.value = it } }
-                viewModelScope.launch { s.errors.collect { e -> if (!e.isNullOrBlank()) { snack = e; s.clearError() } } }
+                viewModelScope.launch { s.errors.collect { e -> if (!e.isNullOrBlank()) { handlePlaybackError(e); s.clearError() } } }
                 pending?.let { s.play(it.first, it.second); pending = null }
             }
         }
@@ -182,6 +189,10 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     fun closeVolume() { showVolume = false }
     fun openOutput() { showOutput = true }
     fun closeOutput() { showOutput = false }
+    fun openExitConfirm() { showExitConfirm = true }
+    fun closeExitConfirm() { showExitConfirm = false }
+    fun openLyricEditor() { showLyricEditor = true }
+    fun closeLyricEditor() { showLyricEditor = false }
     fun changeVolume(v: Float) { volume = v.coerceIn(0f, 1f); service?.setVolume(volume) }
     fun chooseLibraryTab(t: LibraryTab) { libraryTab = t }
     fun chooseSearchTarget(t: SearchTarget) { searchTarget = t; if (query.isNotBlank()) search(query) }
@@ -203,6 +214,25 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     fun setBiliCookie(v: String) = viewModelScope.launch { settingsStore.setBiliCookie(v) }
     fun setBackupBase(v: String) = viewModelScope.launch { settingsStore.setBackupBase(v) }
     fun setBackupPlatform(v: String) = viewModelScope.launch { settingsStore.setBackupPlatform(v) }
+    fun setLyricLayout(v: LyricLayout) = viewModelScope.launch { settingsStore.setLyricLayout(v) }
+    fun setShowFurigana(v: Boolean) = viewModelScope.launch { settingsStore.setShowFurigana(v) }
+    fun setLyricScrollMs(v: Int) = viewModelScope.launch { settingsStore.setLyricScrollMs(v) }
+    fun addLibraryFolder(uri: String) = viewModelScope.launch {
+        val cur = settingsStore.settings.first().libraryFolders
+        settingsStore.setLibraryFolders((cur + uri).distinct())
+        scanLocal()
+        snack = "已加入媒体库文件夹，正在重新扫描"
+    }
+    fun removeLibraryFolder(uri: String) = viewModelScope.launch {
+        settingsStore.setLibraryFolders(settingsStore.settings.first().libraryFolders - uri)
+        scanLocal()
+        snack = "已从媒体库移除该文件夹"
+    }
+    fun saveLyricOverride(trackId: String, text: String) = viewModelScope.launch {
+        library.saveLyricOverride(trackId, text)
+        lyrics = text
+        snack = if (text.isBlank()) "已恢复在线歌词" else "已保存手动标注歌词"
+    }
 
     // ---- 搜索 ----
     fun search(keyword: String = query) {
@@ -242,9 +272,41 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     // ---- 本地音乐 ----
     fun scanLocal() = viewModelScope.launch {
         loading = true
-        localTracks = music.scanLocal()
-        if (localTracks.isEmpty()) snack = "没有扫描到本地音频，确认已授权且设备里有音乐文件"
+        val folders = settingsStore.settings.first().libraryFolders
+        localTracks = withContext(Dispatchers.IO) { music.scanLocal(folders) }
+        if (localTracks.isEmpty()) {
+            snack = if (folders.isEmpty()) "没有扫描到本地音频，确认已授权且设备里有音乐文件"
+            else "所选文件夹里没有找到音频文件，可在设置里换一个目录"
+        }
         loading = false
+    }
+
+    /** 播放报 Source error / 403 / 404 时，自动按曲名换一批备用链接重试一次。 */
+    private fun handlePlaybackError(message: String) {
+        val track = currentTrack
+        val retryable = message.contains("Source error", true) || message.contains("音源拒绝", false) ||
+            message.contains("失效", false) || message.contains("403", false) ||
+            message.contains("404", false) || message.contains("播放失败", false)
+        if (track == null || !retryable || !fallbackTried.add(track.id)) {
+            snack = message
+            return
+        }
+        viewModelScope.launch {
+            val st = settingsStore.settings.first()
+            val urls = withTimeoutOrNull(9_000) {
+                runCatching { music.resolveByQuery(track.title, track.artist, st) }.getOrDefault(emptyList())
+            }.orEmpty()
+            if (urls.isEmpty()) {
+                snack = "$message（已自动换源，仍无可播链接；版权受限内容建议换音源）"
+                return@launch
+            }
+            resolvedCache[track.id] = urls
+            snack = "这条链接不可用，已自动切换音源重试"
+            playOrPending(
+                PlayItem(track.id, track.title, track.artist, track.coverUrl, track.durationMs, false),
+                urls,
+            )
+        }
     }
 
     // ---- 音乐播放 ----
@@ -300,7 +362,9 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             )
             launch {
                 library.addRecent(withCover); recent = library.recent()
-                lyrics = runCatching { music.lyric(track, s) }.getOrDefault("")
+                val manual = runCatching { library.lyricOverride(track.id) }.getOrDefault("")
+                lyrics = if (manual.isNotBlank()) manual
+                else runCatching { music.lyric(track, s) }.getOrDefault("")
             }
         }
     }

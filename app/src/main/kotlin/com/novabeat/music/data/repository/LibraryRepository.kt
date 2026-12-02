@@ -87,4 +87,13 @@ class LibraryRepository(private val dao: LocalRecordDao, private val gson: Gson)
     suspend fun saveProgress(episodeId: String, positionMs: Long) = withContext(Dispatchers.IO) {
         dao.put(LocalRecordEntity("progress_$episodeId", RecordKind.PROGRESS, positionMs.toString(), System.currentTimeMillis()))
     }
+
+    /** 用户手动标注的歌词（可含振假名标记），按曲目 id 覆盖在线歌词。 */
+    suspend fun lyricOverride(trackId: String): String = withContext(Dispatchers.IO) {
+        dao.byKey("lyric_$trackId")?.payload.orEmpty()
+    }
+    suspend fun saveLyricOverride(trackId: String, text: String) = withContext(Dispatchers.IO) {
+        if (text.isBlank()) dao.deleteOfKind("lyric_$trackId", RecordKind.LYRIC_OVERRIDE)
+        else dao.put(LocalRecordEntity("lyric_$trackId", RecordKind.LYRIC_OVERRIDE, text, System.currentTimeMillis()))
+    }
 }

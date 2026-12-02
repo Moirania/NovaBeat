@@ -2,6 +2,7 @@ package com.novabeat.music.ui.screens
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.provider.Settings
@@ -68,6 +69,7 @@ import coil.compose.AsyncImage
 import com.novabeat.music.core.model.ThemeMode
 import com.novabeat.music.core.model.ThemePreset
 import com.novabeat.music.data.remote.BackupMusicApi
+import com.novabeat.music.data.settings.LyricLayout
 import com.novabeat.music.data.settings.UserSettings
 import com.novabeat.music.ui.NovaBeatViewModel
 import com.novabeat.music.ui.components.TrackRow
@@ -90,6 +92,17 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
         uri?.let {
             runCatching { context.contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             vm.setAvatarUri(it.toString())
+        }
+    }
+    // 媒体库文件夹：SAF 目录树 + 持久授权，扫描时只遍历用户选中的目录。
+    val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        uri?.let {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    it, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            vm.addLibraryFolder(it.toString())
         }
     }
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -136,6 +149,80 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
             item { SettingToggle("纯黑背景（深色模式）", "深色下背景与表面使用纯黑", s.pureBlack) { vm.setPureBlack(it) } }
             item { SettingToggle("Android Monet 动态取色", "开启后主题预设与自定义色不生效", s.dynamicColor) { vm.setDynamic(it) } }
             item { SettingToggle("减弱动态效果", "非必要动画退化为即时状态", s.reduceMotion) { vm.setReduceMotion(it) } }
+            item { GroupLabel("播放页与歌词") }
+            item {
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    Text("封面与歌词显示方式", style = MaterialTheme.typography.titleSmall)
+                    Text("并排：封面与歌词同屏；分开：封面与歌词各占一页，由你切换。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = s.lyricLayout == LyricLayout.SIDE_BY_SIDE,
+                            onClick = { vm.setLyricLayout(LyricLayout.SIDE_BY_SIDE) },
+                            label = { Text("并排") })
+                        FilterChip(selected = s.lyricLayout == LyricLayout.SEPARATE,
+                            onClick = { vm.setLyricLayout(LyricLayout.SEPARATE) },
+                            label = { Text("分开") })
+                    }
+                }
+            }
+            item {
+                SettingToggle("显示振假名", "把手动标注的假名小字排在汉字上方；不自动转换日文",
+                    s.showFurigana) { vm.setShowFurigana(it) }
+            }
+            item {
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    Text("歌词滚动速度（当前 ${s.lyricScrollMs} ms）", style = MaterialTheme.typography.titleSmall)
+                    Text("数值越大滚动越舒缓；0 为即时跳转。觉得快就往右调。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Slider(value = s.lyricScrollMs.toFloat(), onValueChange = { vm.setLyricScrollMs(it.toInt()) },
+                        valueRange = 0f..1600f, steps = 15, modifier = Modifier.fillMaxWidth())
+                }
+            }
+            item {
+                Text("振假名与歌词标注", style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
+            }
+            item {
+                Text("在播放页点铅笔按钮可手动粘贴歌词。写法：漢字(かんじ)、漢字《かんじ》、漢字[かんじ]、"
+                    + "漢字{かんじ}。假名由你自己写，应用只负责排版，不做自动注音。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            item { GroupLabel("媒体库文件夹") }
+            item {
+                Text("默认扫描全部本地音频。添加文件夹后，只把这些目录作为媒体库，"
+                    + "通过系统文件选择器授权，无需存储权限。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            item {
+                Button(onClick = { folderLauncher.launch(null) }) { Text("添加文件夹", maxLines = 1) }
+            }
+            if (s.libraryFolders.isEmpty()) {
+                item { Text("未指定文件夹 · 当前扫描全部本地音频",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            } else {
+                items(s.libraryFolders, key = { it }) { folder ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(runCatching { Uri.parse(folder).lastPathSegment.orEmpty() }
+                                .getOrDefault(folder).ifBlank { "已选目录" },
+                                style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            Text(folder, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = { vm.removeLibraryFolder(folder) }) {
+                            Icon(Icons.Filled.Close, contentDescription = "移除文件夹")
+                        }
+                    }
+                }
+            }
             item { GroupLabel("音源配置") }
             item { Field("网易云 Cookie（可选）", s.neteaseCookie, "仅保存在本机") { vm.setNeteaseCookie(it) } }
             item { Field("哔哩哔哩 SESSDATA（可选）", s.biliCookie, "提高音频码率") { vm.setBiliCookie(it) } }
@@ -160,7 +247,7 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
                     Text("支持作者", modifier = Modifier.weight(1f))
                 }
             }
-            item { Text("NovaBeat 27.1.0 · Material 3 Expressive",
+            item { Text("NovaBeat 27.5.0 · Material 3 Expressive",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             item { Spacer(Modifier.height(24.dp)) }
         }
@@ -565,4 +652,48 @@ fun SponsorScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
             },
         )
     }
+}
+
+
+/** 手动歌词标注：用户粘贴带振假名标记的文本，按当前曲目覆盖在线歌词。 */
+@Composable
+fun LyricEditorDialog(vm: NovaBeatViewModel, onDismiss: () -> Unit) {
+    val track = vm.currentTrack ?: return
+    var text by remember(track.id, vm.lyrics) { mutableStateOf(vm.lyrics) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("手动标注歌词") },
+        text = {
+            Column {
+                Text("「${track.title}」", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                Spacer(Modifier.height(8.dp))
+                Text("支持 LRC 时间戳；给汉字加振假名：漢字(かんじ)、漢字《かんじ》、漢字[かんじ]。"
+                    + "留空保存则恢复在线歌词。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = text, onValueChange = { text = it },
+                    placeholder = { Text("[00:12.00]夜(よる)の空(そら)", style = MaterialTheme.typography.bodySmall) },
+                    singleLine = false, maxLines = 12,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 280.dp),
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                vm.saveLyricOverride(track.id, text)
+                vm.closeLyricEditor(); onDismiss()
+            }) { Text("保存", maxLines = 1) }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = {
+                    vm.saveLyricOverride(track.id, "")
+                    vm.closeLyricEditor(); onDismiss()
+                }) { Text("清除标注", maxLines = 1) }
+                TextButton(onClick = onDismiss) { Text("取消", maxLines = 1) }
+            }
+        },
+    )
 }

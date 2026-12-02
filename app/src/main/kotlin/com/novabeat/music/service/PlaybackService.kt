@@ -1,18 +1,24 @@
 package com.novabeat.music.service
 
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
+import androidx.media.app.NotificationCompat.MediaStyle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -25,13 +31,20 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.session.MediaSession
 import com.novabeat.music.MainActivity
 import com.novabeat.music.R
 import com.novabeat.music.core.model.RepeatMode
 import com.novabeat.music.data.remote.Http
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 
 data class PlayItem(
     val id: String,
@@ -55,8 +68,10 @@ data class PlayerState(
 )
 
 /**
- * Media3 前台播放服务。后台播放、锁屏 / 通知控制、耳机按键由 MediaSession 承担；
- * 高频进度走独立 StateFlow，不并入 UI 主状态，避免整树重组。
+ * 前台播放服务。27.5.0 起通知改为标准 Android 媒体样式：
+ * NotificationCompat.MediaStyle + 唯一 active 的 MediaSessionCompat，
+ * 因此会出现在系统媒体控制（Android 11+ 快速设置媒体面板）、锁屏、蓝牙与耳机按键里。
+ * 队列切换仍由应用侧 onNext / onPrev 承担（Media3 播放器只有单 MediaItem）。
  */
 class PlaybackService : Service() {
 
@@ -72,8 +87,8 @@ class PlaybackService : Service() {
 
     private val binder = LocalBinder()
     private lateinit var player: ExoPlayer
-    private var mediaSession: MediaSession? = null
     private val handler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state
@@ -89,6 +104,9 @@ class PlaybackService : Service() {
     private var candidates: List<String> = emptyList()
     private var candidateIndex = 0
     private var current: PlayItem? = null
+    private var compatSession: MediaSessionCompat? = null
+    private var coverBitmap: Bitmap? = null
+    private var tick = 0
 
     inner class LocalBinder : Binder() { fun service(): PlaybackService = this@PlaybackService }
 
@@ -99,8 +117,6 @@ class PlaybackService : Service() {
             .setUserAgent(UA)
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(mapOf("Accept" to "*/*"))
-        // 按域名注入请求头：B站 CDN 需要 Referer / Origin，网易云 CDN 需要自家 Referer；
-        // 其余域名保持干净请求，避免把 B站头带去第三方接口。
         val resolving = ResolvingDataSource.Factory(http) { spec: DataSpec ->
             val host = spec.uri.host.orEmpty()
             val h = mutableMapOf<String, String>()
@@ -123,13 +139,13 @@ class PlaybackService : Service() {
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _state.value = _state.value.copy(playing = isPlaying)
-                notifyNow()
+                notifyNow(); updateCompatState()
             }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) onEnded?.invoke()
                 if (state == Player.STATE_READY) {
                     _state.value = _state.value.copy(durationMs = player.duration.coerceAtLeast(0L))
-                    notifyNow()
+                    notifyNow(); updateCompatState()
                 }
             }
             override fun onPlayerError(error: PlaybackException) {
@@ -142,9 +158,28 @@ class PlaybackService : Service() {
                 }
             }
         })
-        mediaSession = MediaSession.Builder(this, player).build()
+
+        // 唯一 active 的系统媒体会话。系统媒体控制、锁屏、蓝牙与媒体按钮都从这里进。
+        compatSession = MediaSessionCompat(this, "NovaBeat").apply {
+            setCallback(object : MediaSessionCompat.Callback() {
+                override fun onPlay() { player.play() }
+                override fun onPause() { player.pause() }
+                override fun onStop() { player.pause() }
+                override fun onSkipToNext() { onNext?.invoke() }
+                override fun onSkipToPrevious() { onPrev?.invoke() }
+                override fun onSeekTo(pos: Long) { player.seekTo(pos) }
+                override fun onMediaButtonEvent(mediaButtonEvent: Intent?) =
+                    super.onMediaButtonEvent(mediaButtonEvent)
+            })
+            setFlags(
+                MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
+                    MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
+            )
+            isActive = true
+        }
         handler.post(progressRunnable)
         startForeground(NOTIFICATION_ID, buildNotification())
+        updateCompatState()
     }
 
     private val progressRunnable = object : Runnable {
@@ -156,15 +191,75 @@ class PlaybackService : Service() {
                 player.pause()
                 _state.value = _state.value.copy(sleepEndsAt = 0L)
             }
+            if (tick++ % 4 == 0) updateCompatState()
             handler.postDelayed(this, 500L)
         }
     }
 
+    private fun updateCompatState() {
+        val session = compatSession ?: return
+        val item = current
+        val playing = _state.value.playing
+        val actions = PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or
+            PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+            PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or PlaybackStateCompat.ACTION_SEEK_TO or
+            PlaybackStateCompat.ACTION_STOP
+        session.setPlaybackState(
+            PlaybackStateCompat.Builder()
+                .setActions(actions)
+                .setState(
+                    if (playing) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
+                    player.currentPosition.coerceAtLeast(0L),
+                    _state.value.speed,
+                )
+                .setBufferedPosition(player.bufferedPosition.coerceAtLeast(0L))
+                .build()
+        )
+        val meta = MediaMetadataCompat.Builder()
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, item?.title ?: "NovaBeat")
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, item?.artist?.ifBlank { "正在播放" } ?: "正在播放")
+            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, player.duration.coerceAtLeast(0L))
+        coverBitmap?.let { meta.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it) }
+        session.setMetadata(meta.build())
+    }
+
+    /** 封面小图异步加载，供通知 largeIcon 与系统媒体控制显示；失败就留空，不阻塞播放。 */
+    private fun loadCover(url: String) {
+        coverBitmap = null
+        notifyNow()
+        if (url.isBlank()) return
+        scope.launch {
+            val bmp = withContext(Dispatchers.IO) { decodeCover(url) }
+            coverBitmap = bmp
+            notifyNow(); updateCompatState()
+        }
+    }
+
+    private fun decodeCover(url: String): Bitmap? = runCatching {
+        val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+        when {
+            url.startsWith("http") -> {
+                val conn = URL(url).openConnection() as HttpURLConnection
+                try {
+                    conn.connectTimeout = 6_000; conn.readTimeout = 8_000
+                    conn.setRequestProperty("User-Agent", UA)
+                    conn.setRequestProperty("Referer", if (url.contains("bilibili") || url.contains("hdslb"))
+                        "https://www.bilibili.com/" else "https://music.163.com/")
+                    conn.inputStream.use { BitmapFactory.decodeStream(it, null, opts) }
+                } finally { conn.disconnect() }
+            }
+            url.startsWith("content://") || url.startsWith("file://") ->
+                contentResolver.openInputStream(Uri.parse(url))?.use { BitmapFactory.decodeStream(it, null, opts) }
+            else -> null
+        }
+    }.getOrNull()
+
     private fun friendly(e: PlaybackException): String {
         val msg = e.message.orEmpty()
         return when {
-            msg.contains("403") || msg.contains("BAD_HTTP_STATUS") -> "音源拒绝了这次请求，可切换音源或稍后重试"
-            msg.contains("404") -> "音频地址已失效，试试其他版本"
+            msg.contains("Source error", true) -> "播放失败：音频地址不可用，正在尝试自动换源"
+            msg.contains("403") || msg.contains("BAD_HTTP_STATUS") -> "音源拒绝了这次请求，正在尝试自动换源"
+            msg.contains("404") -> "音频地址已失效，正在尝试自动换源"
             msg.contains("CLEARTEXT") -> "明文链接被系统拦截，已尝试升级为 HTTPS"
             msg.contains("TIMEOUT") || msg.contains("Unable to connect") -> "网络连接超时，检查网络后重试"
             else -> "播放失败：${msg.take(60)}"
@@ -172,7 +267,6 @@ class PlaybackService : Service() {
     }
 
     fun play(item: PlayItem, urls: List<String>) {
-        // 明文地址同时给 http 与 https 两个候选，失败时 onPlayerError 自动换下一个。
         candidates = urls.flatMap { raw ->
             val u = Http.playable(raw)
             listOfNotNull(u, Http.httpsVariant(u))
@@ -186,8 +280,9 @@ class PlaybackService : Service() {
         candidateIndex = 0
         _state.value = _state.value.copy(item = item, durationMs = item.durationMs)
         _progress.value = item.startMs to item.durationMs
+        loadCover(item.coverUrl)
         startCandidate()
-        notifyNow()
+        notifyNow(); updateCompatState()
     }
 
     private fun startCandidate() {
@@ -196,7 +291,6 @@ class PlaybackService : Service() {
         player.setPlaybackParameters(PlaybackParameters(_state.value.speed))
         player.prepare()
         if ((current?.startMs ?: 0L) > 0) player.seekTo(current!!.startMs) else player.seekTo(0L)
-        // 显式 play()：不依赖 playWhenReady 的残留状态，避免「点了没反应、要拉一下进度条才动」。
         player.play()
         _errors.value = null
     }
@@ -207,6 +301,7 @@ class PlaybackService : Service() {
     fun setSpeed(value: Float) {
         _state.value = _state.value.copy(speed = value)
         player.setPlaybackParameters(PlaybackParameters(value))
+        updateCompatState()
     }
     fun setRepeat(value: RepeatMode) { _state.value = _state.value.copy(repeat = value) }
     fun setShuffle(value: Boolean) { _state.value = _state.value.copy(shuffle = value) }
@@ -237,19 +332,27 @@ class PlaybackService : Service() {
         return PendingIntent.getService(this, action.hashCode(), intent, flags)
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(): android.app.Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
         )
         val item = _state.value.item
+        // 标准媒体样式：关联唯一 active 的 MediaSessionCompat，系统媒体控制面板才会收录。
+        val style = MediaStyle()
+            .setShowActionsInCompactView(0, 1, 2)
+            .setShowCancelButton(false)
+        compatSession?.sessionToken?.let { style.setMediaSession(it) }
         return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setStyle(style)
             .setSmallIcon(R.drawable.ic_stat_music)
             .setContentTitle(item?.title ?: "NovaBeat")
             .setContentText(item?.artist?.ifBlank { "正在播放" } ?: "正在播放")
+            .setLargeIcon(coverBitmap)
             .setContentIntent(open)
             .setOnlyAlertOnce(true)
             .setOngoing(_state.value.playing)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(android.R.drawable.ic_media_previous, "上一首", pending(ACTION_PREV))
             .addAction(
                 if (_state.value.playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
@@ -277,7 +380,9 @@ class PlaybackService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacks(progressRunnable)
-        mediaSession?.release()
+        scope.cancel()
+        compatSession?.isActive = false
+        compatSession?.release()
         player.release()
         super.onDestroy()
     }

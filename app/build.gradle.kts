@@ -12,8 +12,8 @@ android {
         applicationId = "com.novabeat.music"
         minSdk = 28
         targetSdk = 37
-        versionCode = 13
-        versionName = "27.4.0"
+        versionCode = 14
+        versionName = "27.5.0"
     }
 
     signingConfigs {
@@ -82,4 +82,5 @@ dependencies {
     implementation(libs.media3.session)
     implementation(libs.coil.compose)
     implementation(libs.gson)
+    implementation(libs.androidx.media)
 }

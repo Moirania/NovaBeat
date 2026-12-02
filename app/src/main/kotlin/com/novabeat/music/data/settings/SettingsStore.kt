@@ -16,6 +16,9 @@ import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "novabeat_settings")
 
+/** 歌词与封面的显示关系。 */
+enum class LyricLayout { SIDE_BY_SIDE, SEPARATE }
+
 data class UserSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = false,
@@ -32,6 +35,11 @@ data class UserSettings(
     val backupBase: String = "http://qqfun.cn/api/",
     val backupPlatform: String = "qq",
     val lastDeviceName: String = "本设备",
+    // 27.5.0 起：播放页样式、振假名、歌词滚动、媒体库文件夹。
+    val lyricLayout: LyricLayout = LyricLayout.SIDE_BY_SIDE,
+    val showFurigana: Boolean = false,
+    val lyricScrollMs: Int = 420,
+    val libraryFolders: List<String> = emptyList(),
 )
 
 class SettingsStore(private val context: Context) {
@@ -51,6 +59,10 @@ class SettingsStore(private val context: Context) {
         val BACKUP = stringPreferencesKey("backup_base")
         val BACKUP_PLATFORM = stringPreferencesKey("backup_platform")
         val DEVICE = stringPreferencesKey("last_device")
+        val LYRIC_LAYOUT = stringPreferencesKey("lyric_layout")
+        val FURIGANA = booleanPreferencesKey("show_furigana")
+        val LYRIC_SCROLL = intPreferencesKey("lyric_scroll_ms")
+        val LIBRARY_FOLDERS = stringPreferencesKey("library_folders")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { p ->
@@ -70,6 +82,12 @@ class SettingsStore(private val context: Context) {
             backupBase = p[Keys.BACKUP] ?: "http://qqfun.cn/api/",
             backupPlatform = p[Keys.BACKUP_PLATFORM] ?: "qq",
             lastDeviceName = p[Keys.DEVICE] ?: "本设备",
+            lyricLayout = runCatching { LyricLayout.valueOf(p[Keys.LYRIC_LAYOUT] ?: LyricLayout.SIDE_BY_SIDE.name) }
+                .getOrDefault(LyricLayout.SIDE_BY_SIDE),
+            showFurigana = p[Keys.FURIGANA] ?: false,
+            lyricScrollMs = (p[Keys.LYRIC_SCROLL] ?: 420).coerceIn(0, 1600),
+            libraryFolders = p[Keys.LIBRARY_FOLDERS].orEmpty().split("\n")
+                .map { it.trim() }.filter { it.isNotBlank() },
         )
     }
 
@@ -88,6 +106,12 @@ class SettingsStore(private val context: Context) {
     suspend fun setBackupBase(value: String) = edit { it[Keys.BACKUP] = value }
     suspend fun setBackupPlatform(value: String) = edit { it[Keys.BACKUP_PLATFORM] = value }
     suspend fun setDevice(value: String) = edit { it[Keys.DEVICE] = value }
+    suspend fun setLyricLayout(value: LyricLayout) = edit { it[Keys.LYRIC_LAYOUT] = value.name }
+    suspend fun setShowFurigana(value: Boolean) = edit { it[Keys.FURIGANA] = value }
+    suspend fun setLyricScrollMs(value: Int) = edit { it[Keys.LYRIC_SCROLL] = value.coerceIn(0, 1600) }
+    suspend fun setLibraryFolders(value: List<String>) = edit {
+        it[Keys.LIBRARY_FOLDERS] = value.distinct().filter { it.isNotBlank() }.joinToString("\n")
+    }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit { block(it) }

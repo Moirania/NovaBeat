@@ -2,6 +2,8 @@ package com.novabeat.music.data.repository
 
 import android.content.ContentUris
 import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
 import android.os.Build
 import android.provider.MediaStore
 import com.novabeat.music.core.model.MusicSource
@@ -95,7 +97,78 @@ class MusicRepository(
         }
     }
 
-    fun scanLocal(): List<Track> {
+    /** 只把音频后缀或 audio/* MIME 计入结果；SAF 目录里常有封面与 nfo，不能混进曲库。 */
+    private fun isAudio(mime: String, name: String): Boolean {
+        if (mime.startsWith("audio/")) return true
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return ext in setOf("mp3", "m4a", "aac", "flac", "ogg", "opus", "wav", "wma", "ape", "aiff", "mp4", "mkv", "webm")
+    }
+
+    /** 递归遍历用户通过 SAF 选中的目录树，构造可播放的 content:// 曲目。 */
+    private fun walkTree(
+        tree: Uri, parentDocId: String, depth: Int,
+        out: MutableList<Pair<Uri, String>>,
+    ) {
+        if (depth > 6 || out.size >= 3000) return
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        )
+        runCatching {
+            context.contentResolver.query(children, projection, null, null, null)?.use { c ->
+                while (c.moveToNext() && out.size < 3000) {
+                    fun str(n: String): String {
+                        val i = c.getColumnIndex(n)
+                        return if (i >= 0 && !c.isNull(i)) c.getString(i).orEmpty() else ""
+                    }
+                    val docId = str(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val mime = str(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    val name = str(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    if (docId.isBlank()) continue
+                    when {
+                        mime == DocumentsContract.Document.MIME_TYPE_DIR ->
+                            walkTree(tree, docId, depth + 1, out)
+                        isAudio(mime, name) ->
+                            out += DocumentsContract.buildDocumentUriUsingTree(tree, docId) to name
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 本地扫描：设置了「媒体库文件夹」时只扫这些目录树（SAF，无需存储权限）；
+     * 未设置时退回 MediaStore 全盘扫描。两条路径都返回可直接交给播放器的 content:// URI。
+     */
+    fun scanLocal(folders: List<String> = emptyList()): List<Track> {
+        if (folders.isNotEmpty()) {
+            val found = mutableListOf<Pair<Uri, String>>()
+            folders.forEach { raw ->
+                val tree = runCatching { Uri.parse(raw) }.getOrNull() ?: return@forEach
+                val rootId = runCatching { DocumentsContract.getTreeDocumentId(tree) }.getOrNull()
+                    ?: return@forEach
+                walkTree(tree, rootId, 0, found)
+            }
+            return found.distinctBy { it.first.toString() }.mapIndexed { i, (uri, name) ->
+                Track(
+                    id = "saf_${uri.toString().hashCode()}",
+                    title = name.substringBeforeLast('.', name).ifBlank { "未知曲目" },
+                    artist = "",
+                    album = "",
+                    coverUrl = "",
+                    url = uri.toString(),
+                    durationMs = 0L,
+                    source = MusicSource.LOCAL,
+                    isLocal = true,
+                )
+            }
+        }
+        return scanMediaStore()
+    }
+
+    private fun scanMediaStore(): List<Track> {
         val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         else MediaStore.Audio.Media.EXTERNAL_CONTENT_URI

@@ -1,8 +1,11 @@
 package com.novabeat.music.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -23,6 +26,8 @@ import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Podcasts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -36,6 +41,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -54,6 +60,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.novabeat.music.core.model.Destination
 import com.novabeat.music.ui.components.MiniPlayer
 import com.novabeat.music.ui.screens.AddFeedDialog
+import com.novabeat.music.ui.screens.LyricEditorDialog
 import com.novabeat.music.ui.screens.AddToPlaylistDialog
 import com.novabeat.music.ui.screens.AddTracksDialog
 import com.novabeat.music.ui.screens.VolumeDialog
@@ -79,7 +86,39 @@ fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
     val context = LocalContext.current
     val settings by vm.settings.collectAsState()
     var showSettings by remember { mutableStateOf(false) }
+    var lastBackAt by remember { mutableStateOf(0L) }
     val snackHost = remember { SnackbarHostState() }
+    val activity = context.findActivity()
+
+    // 返回层级：先关闭子页面，主页才走「两次退出 + 确认框」。
+    // 这样系统手势从播放页/搜索页返回不会再一下跳到桌面。
+    BackHandler(enabled = true) {
+        when {
+            vm.showSponsor -> vm.closeSponsor()
+            vm.showLyricEditor -> vm.closeLyricEditor()
+            vm.showMusicPlayer -> vm.closeMusicPlayer()
+            vm.showPodcastPlayer -> vm.closePodcastPlayer()
+            vm.showSearch -> vm.closeSearch()
+            vm.detailPodcast != null -> vm.closeDetail()
+            showSettings -> showSettings = false
+            vm.showQueue -> vm.closeQueue()
+            vm.showAddFeed -> vm.closeAddFeed()
+            vm.showAddToPlaylist -> vm.closeAddToPlaylist()
+            vm.addTracksPlaylistId != null -> vm.closeAddTracks()
+            vm.showVolume -> vm.closeVolume()
+            vm.showOutput -> vm.closeOutput()
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackAt < 2000) {
+                    vm.closeExitConfirm()
+                    activity?.finish()
+                } else {
+                    lastBackAt = now
+                    vm.openExitConfirm()
+                }
+            }
+        }
+    }
 
     val audioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) vm.scanLocal() else vm.notify("未授予音频权限，本地音乐无法扫描；在线音源仍可使用")
@@ -152,6 +191,20 @@ fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
             if (vm.addTracksPlaylistId != null) AddTracksDialog(vm) { vm.closeAddTracks() }
             if (vm.showVolume) VolumeDialog(vm) { vm.closeVolume() }
             if (vm.showOutput) OutputDialog(vm) { vm.closeOutput() }
+            if (vm.showLyricEditor) LyricEditorDialog(vm) { vm.closeLyricEditor() }
+            if (vm.showExitConfirm) {
+                AlertDialog(
+                    onDismissRequest = { vm.closeExitConfirm() },
+                    title = { Text("退出 NovaBeat？") },
+                    text = { Text("再按一次返回，或点「退出」关闭应用。后台播放会一并停止。") },
+                    confirmButton = {
+                        Button(onClick = { vm.closeExitConfirm(); activity?.finish() }) { Text("退出") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { vm.closeExitConfirm() }) { Text("继续听") }
+                    },
+                )
+            }
         }
     }
 }
@@ -244,4 +297,14 @@ private fun Destination.icon(): ImageVector = when (this) {
     Destination.DISCOVER -> Icons.Filled.Explore
     Destination.PODCAST -> Icons.Filled.Podcasts
     Destination.LIBRARY -> Icons.Filled.LibraryMusic
+}
+
+
+private fun android.content.Context.findActivity(): Activity? {
+    var c = this
+    while (c is ContextWrapper) {
+        if (c is Activity) return c
+        c = c.baseContext
+    }
+    return null
 }

@@ -56,4 +56,9 @@ NovaBeat 为音乐与播客融合的 Android 应用，从零重写，使用 Mate
 - 所有绕过 Scaffold 的全屏页（搜索、音乐/播客播放、赞助、节目详情）必须加 `statusBarsPadding()` 与 `navigationBarsPadding()`；沉浸式模糊底仍铺满，只让顶栏文字避开状态栏。
 - 分享歌曲用 `ACTION_SEND` 文本，只带歌名、艺人与来源，禁止附带音源直链或受版权保护的播放地址。
 - 启动图标 background 层必须透明（`#00000000`），foreground 与 legacy 位图用已去背的猫羽雫 RGBA，不得再画纯色底板或圆角/圆形遮罩；厂商启动器自补底板属于系统行为，需在文档说明。
+- 播放服务通知必须是 `NotificationCompat.MediaStyle` 且关联唯一 active 的 `MediaSessionCompat`，否则不会进入系统媒体控制。不得再退回自定义普通通知；移除 media3 `MediaSession` 以避免系统里出现两个媒体会话卡片。
+- `BackHandler` 必须按「子页面 → 主页」分层；主页两次返回（2 秒内）或确认框才退出，不得让系统手势一次跳桌面。
+- 播放页必须提供并排 / 分开两种歌词布局；歌词滚动用 `animateScrollBy` + `tween(userSetting)`，速度由用户设置，不得写死。
+- 振假名只支持用户手动标注（`漢字(かんじ)` 等四种写法），由 `RubyText` 排版，禁止声称自动日文注音；手动歌词按 trackId 覆盖在线歌词。
+- 本地扫描优先使用用户通过 SAF 授权的目录树（`DocumentsContract` 遍历），未指定文件夹时才退回 MediaStore 全盘。
 - 在线接口只使用官方或用户明确提供的地址，并在文档中写明来源与使用限制。

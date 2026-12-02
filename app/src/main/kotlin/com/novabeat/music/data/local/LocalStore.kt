@@ -32,6 +32,7 @@ object RecordKind {
     const val PROGRESS = "progress"
     const val SEARCH = "search"
     const val TRACK_DOWNLOAD = "track_download"
+    const val LYRIC_OVERRIDE = "lyric_override"
 }
 
 @Dao
