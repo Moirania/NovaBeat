@@ -92,7 +92,7 @@ fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SearchTarget.entries.forEach { t ->
-                    FilterChip(selected = vm.searchTarget == t, onClick = { vm.setSearchTarget(t) },
+                    FilterChip(selected = vm.searchTarget == t, onClick = { vm.chooseSearchTarget(t) },
                         label = { Text(t.label) })
                 }
             }

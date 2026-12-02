@@ -144,8 +144,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     fun closeDetail() { detailPodcast = null }
     fun openAddFeed() { showAddFeed = true }
     fun closeAddFeed() { showAddFeed = false }
-    fun setLibraryTab(t: LibraryTab) { libraryTab = t }
-    fun setSearchTarget(t: SearchTarget) { searchTarget = t; if (query.isNotBlank()) search(query) }
+    fun chooseLibraryTab(t: LibraryTab) { libraryTab = t }
+    fun chooseSearchTarget(t: SearchTarget) { searchTarget = t; if (query.isNotBlank()) search(query) }
     fun setSource(s: MusicSource?) { selectedSource = s }
     fun updateQuery(q: String) { query = q }
     fun notify(text: String) { snack = text }
@@ -254,8 +254,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun seekTo(ms: Long) { service?.seekTo(ms) }
     fun skipBy(delta: Long) { service?.skipBy(delta) }
-    fun setSpeed(v: Float) { speed = v; service?.setSpeed(v); viewModelScope.launch { settingsStore.setSpeed(v) } }
-    fun setRepeat(v: RepeatMode) { repeat = v; service?.setRepeat(v) }
+    fun changeSpeed(v: Float) { speed = v; service?.setSpeed(v); viewModelScope.launch { settingsStore.setSpeed(v) } }
+    fun changeRepeat(v: RepeatMode) { repeat = v; service?.setRepeat(v) }
     fun toggleShuffle() { shuffle = !shuffle; service?.setShuffle(shuffle) }
     fun setSleep(minutes: Int) { sleepMinutes = minutes; service?.setSleep(minutes); viewModelScope.launch { settingsStore.setSleep(minutes) } }
 

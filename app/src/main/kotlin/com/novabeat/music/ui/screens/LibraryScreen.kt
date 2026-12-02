@@ -60,7 +60,7 @@ fun LibraryScreen(vm: NovaBeatViewModel) {
                 LibraryTab.entries.forEach { tab ->
                     FilterChip(
                         selected = vm.libraryTab == tab,
-                        onClick = { vm.setLibraryTab(tab) },
+                        onClick = { vm.chooseLibraryTab(tab) },
                         label = { Text(tab.label) },
                     )
                 }

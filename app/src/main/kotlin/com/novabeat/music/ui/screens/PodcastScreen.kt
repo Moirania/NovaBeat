@@ -120,7 +120,7 @@ fun PodcastScreen(vm: NovaBeatViewModel) {
                     }
                 }
                 item { SectionHeader("播放历史", "下载管理") {
-                    vm.setLibraryTab(com.novabeat.music.core.model.LibraryTab.DOWNLOADS)
+                    vm.chooseLibraryTab(com.novabeat.music.core.model.LibraryTab.DOWNLOADS)
                     vm.select(com.novabeat.music.core.model.Destination.LIBRARY)
                 } }
                 if (vm.history.isEmpty()) {

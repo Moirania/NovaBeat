@@ -119,7 +119,7 @@ fun PodcastPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                     DropdownMenu(expanded = speedOpen, onDismissRequest = { speedOpen = false }) {
                         listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f).forEach { v ->
                             DropdownMenuItem(text = { Text("%.2f×".format(v)) },
-                                onClick = { vm.setSpeed(v); speedOpen = false })
+                                onClick = { vm.changeSpeed(v); speedOpen = false })
                         }
                     }
                 }

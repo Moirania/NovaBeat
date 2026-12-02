@@ -110,10 +110,10 @@ fun HomeScreen(vm: NovaBeatViewModel, onSettings: () -> Unit) {
             SectionHeader("快捷入口")
             QuickActionGroup(listOf("本地音乐", "排行榜", "播客", "歌单")) { index ->
                 when (index) {
-                    0 -> { vm.scanLocal(); vm.select(com.novabeat.music.core.model.Destination.LIBRARY); vm.setLibraryTab(com.novabeat.music.core.model.LibraryTab.LOCAL) }
+                    0 -> { vm.scanLocal(); vm.select(com.novabeat.music.core.model.Destination.LIBRARY); vm.chooseLibraryTab(com.novabeat.music.core.model.LibraryTab.LOCAL) }
                     1 -> vm.select(com.novabeat.music.core.model.Destination.DISCOVER)
                     2 -> vm.select(com.novabeat.music.core.model.Destination.PODCAST)
-                    3 -> { vm.select(com.novabeat.music.core.model.Destination.LIBRARY); vm.setLibraryTab(com.novabeat.music.core.model.LibraryTab.PLAYLISTS) }
+                    3 -> { vm.select(com.novabeat.music.core.model.Destination.LIBRARY); vm.chooseLibraryTab(com.novabeat.music.core.model.LibraryTab.PLAYLISTS) }
                 }
             }
         }
@@ -147,7 +147,7 @@ fun HomeScreen(vm: NovaBeatViewModel, onSettings: () -> Unit) {
                 items(vm.playlists.take(6), key = { it.id }) { pl ->
                     Column(
                         Modifier.width(132.dp).clickable(role = Role.Button) {
-                            vm.setLibraryTab(com.novabeat.music.core.model.LibraryTab.PLAYLISTS)
+                            vm.chooseLibraryTab(com.novabeat.music.core.model.LibraryTab.PLAYLISTS)
                             vm.select(com.novabeat.music.core.model.Destination.LIBRARY)
                         },
                     ) {

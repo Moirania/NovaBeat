@@ -80,7 +80,7 @@ fun PodcastDetailScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                     Text(if (vm.subscriptions.any { it.id == p.id }) "已订阅" else "订阅节目")
                 }
                 Button(onClick = {
-                    vm.setLibraryTab(com.novabeat.music.core.model.LibraryTab.DOWNLOADS)
+                    vm.chooseLibraryTab(com.novabeat.music.core.model.LibraryTab.DOWNLOADS)
                     vm.closeDetail(); vm.select(com.novabeat.music.core.model.Destination.LIBRARY)
                 }) { Text("下载管理") }
             }
