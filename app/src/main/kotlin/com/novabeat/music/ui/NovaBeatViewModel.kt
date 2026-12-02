@@ -3,7 +3,6 @@ package com.novabeat.music.ui
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
-import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
 import androidx.compose.runtime.getValue
