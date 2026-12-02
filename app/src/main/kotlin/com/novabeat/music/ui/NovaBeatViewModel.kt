@@ -3,6 +3,7 @@ package com.novabeat.music.ui
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
+import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
 import androidx.compose.runtime.getValue
@@ -285,6 +286,9 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 拿到直链后立刻起播；封面、最近播放、歌词在后台补，不阻塞播放按钮。 */
     private fun startPlayback(track: Track, urls: List<String>) {
+        // 列表里点歌立刻展开全屏播放页。showMusicPlayer 在容器转场里的优先级高于
+        // showSearch，退出播放页会自然回到搜索结果，不需要 closeSearch。
+        showMusicPlayer = true
         viewModelScope.launch {
             val s = settingsStore.settings.first()
             val cover = if (track.coverUrl.isBlank()) runCatching { music.cover(track, s) }.getOrDefault("") else track.coverUrl
@@ -318,6 +322,25 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             )
             library.addHistory(episode); history = library.history()
         }
+    }
+
+    /** 分享歌曲：只发歌名、艺人与来源文案，不附带音源直链，避免扩散受版权保护的链接。 */
+    fun shareTrack(track: Track) {
+        val text = buildString {
+            append("我在 NovaBeat 听《${track.title}》")
+            if (track.artist.isNotBlank()) append(" — ${track.artist}")
+            append("\n来自 ${track.source.label}")
+        }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+            putExtra(Intent.EXTRA_TITLE, track.title)
+        }
+        runCatching {
+            val chooser = Intent.createChooser(send, "分享歌曲")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            getApplication<Application>().startActivity(chooser)
+        }.onFailure { snack = "没有找到可以分享的应用" }
     }
 
     fun togglePlay() { service?.togglePlayPause() }

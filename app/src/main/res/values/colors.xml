@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#FF171C14</color>
+    <!-- 透明背景：让猫羽雫直接浮在启动器壁纸/主题层上。部分 OEM 启动器会自补底板。 -->
+    <color name="ic_launcher_background">#00000000</color>
 </resources>

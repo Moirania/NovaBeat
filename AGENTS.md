@@ -52,4 +52,8 @@ NovaBeat 27.0.0 为音乐与播客融合的 Android 应用，从零重写，使�
 - 歌曲下载必须写公共「音乐/NovaBeat」（MediaStore），不得只放应用私有目录；删除时同步删文件。
 - 昵称编辑必须本地暂存 + 明确保存，不得逐字写 DataStore 打断输入。
 - 播放链接解析必须并行取首个非空结果并设总超时预算，已解析直链本次启动内缓存；播放器显式调用 `play()`，http 地址给 http/https 双候选自动回退。
+- `startPlayback` 成功后必须置 `showMusicPlayer = true`，列表点歌要立刻展开全屏播放页；不要 `closeSearch`，容器转场里 musicPlayer 优先于 search，退出后自然回到结果列表。
+- 所有绕过 Scaffold 的全屏页（搜索、音乐/播客播放、赞助、节目详情）必须加 `statusBarsPadding()` 与 `navigationBarsPadding()`；沉浸式模糊底仍铺满，只让顶栏文字避开状态栏。
+- 分享歌曲用 `ACTION_SEND` 文本，只带歌名、艺人与来源，禁止附带音源直链或受版权保护的播放地址。
+- 启动图标 background 层必须透明（`#00000000`），foreground 与 legacy 位图用已去背的猫羽雫 RGBA，不得再画纯色底板或圆角/圆形遮罩；厂商启动器自补底板属于系统行为，需在文档说明。
 - 在线接口只使用官方或用户明确提供的地址，并在文档中写明来源与使用限制。

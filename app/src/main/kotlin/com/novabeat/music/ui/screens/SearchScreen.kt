@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -91,7 +94,7 @@ fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
     val widthDp = LocalConfiguration.current.screenWidthDp
     val chipTone = if (widthDp < 360) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -221,6 +224,9 @@ fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                                 if (vm.resolvingId == t.id) {
                                     CookieLoadingGlyph(28.dp)
                                     Spacer(Modifier.width(6.dp))
+                                }
+                                IconButton(onClick = { vm.shareTrack(t) }) {
+                                    Icon(Icons.Filled.Share, contentDescription = "分享 ${t.title}")
                                 }
                                 IconButton(onClick = { vm.downloadTrack(t) }) {
                                     Icon(Icons.Filled.Download, contentDescription = "下载 ${t.title}")
