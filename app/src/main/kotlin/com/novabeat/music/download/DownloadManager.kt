@@ -49,7 +49,8 @@ class DownloadManager(private val context: Context) {
     }
 
     private fun safeName(name: String): String =
-        name.replace(Regex("[/\\:*?"<>|\r\n]"), " ").trim().take(60).ifBlank { "NovaBeat" }
+        name.map { if (it in "/\\:*?\"<>|\r\n") ' ' else it }.joinToString("")
+            .trim().take(60).ifBlank { "NovaBeat" }
 
     /** 播客单集：私有目录，保持旧行为。 */
     suspend fun download(
