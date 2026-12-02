@@ -1,31 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">NovaBeat</string>
-    <string name="cd_default_avatar">默认头像，打开个人设置</string>
-    <string name="cd_settings">设置</string>
-    <string name="cd_search">搜索</string>
-    <string name="cd_add_subscription">添加订阅源</string>
-    <string name="cd_back">返回上一页</string>
-    <string name="cd_more">更多操作</string>
-    <string name="cd_share">分享节目</string>
-    <string name="cd_collapse_player">收起播放页</string>
-    <string name="cd_play">播放</string>
-    <string name="cd_pause">暂停</string>
-    <string name="cd_previous_episode">上一集</string>
-    <string name="cd_next_episode">下一集</string>
-    <string name="cd_rewind_15">跳回 15 秒</string>
-    <string name="cd_forward_30">快进 30 秒</string>
-    <string name="cd_favorite">收藏本集</string>
-    <string name="cd_download">下载本集</string>
-    <string name="cd_subscribe">订阅该节目</string>
-    <string name="cd_unsubscribe">取消订阅</string>
-    <string name="cd_remove_history">删除这条搜索历史</string>
-    <string name="cd_toggle_view">切换网格与列表视图</string>
-    <string name="sponsor_title">支持作者</string>
-    <string name="sponsor_intro">如果它陪你多听完了一集，可以请作者喝杯咖啡。三张码都是原图，点开可放大。</string>
-    <string name="sponsor_note">量力而行，不必勉强。收听本身已经是最好的支持。</string>
-    <string name="sponsor_image_missing">图片未能载入</string>
-    <string name="sponsor_tap_to_close">点击任意处关闭</string>
-    <string name="cd_enlarge_code">放大收款码</string>
-    <string name="cd_close_preview">关闭全屏预览</string>
 </resources>

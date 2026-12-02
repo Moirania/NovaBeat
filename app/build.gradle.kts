@@ -6,15 +6,14 @@ plugins {
 
 android {
     namespace = "com.novabeat.music"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
-        // 沿用历史 applicationId 与固定签名，保证已装用户可直接覆盖安装。
         applicationId = "com.novabeat.music"
         minSdk = 28
-        targetSdk = 36
-        versionCode = 8
-        versionName = "26.8.0"
+        targetSdk = 37
+        versionCode = 9
+        versionName = "27.0.0"
     }
 
     signingConfigs {
@@ -34,10 +33,7 @@ android {
         }
     }
 
-    buildFeatures {
-        compose = true
-        viewBinding = false
-    }
+    buildFeatures { compose = true }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -57,20 +53,12 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
-    implementation(libs.androidx.coroutines.android)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.runtime)
     implementation(libs.androidx.compose.animation)
-    implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material.icons.extended)
-
-    implementation(libs.media3.common)
-    implementation(libs.media3.exoplayer)
-    implementation(libs.media3.datasource)
-    implementation(libs.media3.session)
-    implementation(libs.coil.compose)
-    implementation(libs.gson)
+    implementation(libs.androidx.material3)
+    implementation(libs.androidx.material.icons.core)
 }
