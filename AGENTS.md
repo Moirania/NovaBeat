@@ -4,7 +4,7 @@
 
 ## 项目定位
 
-NovaBeat 27.0.0 为音乐与播客融合的 Android 应用，从零重写，使用 Material 3 Expressive 设计体系。所有界面代码位于 `app/src/main/kotlin/com/novabeat/music/ui/`。
+NovaBeat 为音乐与播客融合的 Android 应用，从零重写，使用 Material 3 Expressive 设计体系。仓库只保留 27.3.0 与 27.4.0 两个版本标签。所有界面代码位于 `app/src/main/kotlin/com/novabeat/music/ui/`。
 
 ## Material 3 Expressive 来源契约
 
@@ -43,7 +43,7 @@ NovaBeat 27.0.0 为音乐与播客融合的 Android 应用，从零重写，使�
 - `android.disallowKotlinSourceSets=false` 是为 KSP 生成源集与 AGP 9 内置 Kotlin 共存而设的实验开关，见 `gradle.properties`。
 - 固定签名 `app/novabeat-debug.jks` 不得更换，否则用户无法覆盖安装。
 - 工作流产物只走 Actions artifacts，权限 `contents: read`，不要把 APK 提交进分支。release 构建启用 R8，`proguard-rules.pro` 里的 model / Room / Service / Activity keep 规则不得删。
-- 27.1.0 起不再内置示例曲目、节目与单集。`SampleData` 只保留分类与真实搜索建议词；空状态必须给出可执行的引导动作，不得用虚构网络结果填充。
+- 不内置示例曲目、节目与单集。`SampleData` 只保留分类与真实搜索建议词；空状态必须给出可执行的引导动作，不得用虚构网络结果填充。
 - 加载类状态使用四块圆角形状错相 morph 的 CookieLoadingGlyph，系统开启「移除动画」时退化为静态四宫格；不得退回静态音波柱。
 - 搜索结果逐行做容器展开动画（缩放 + 上滑 + 淡入、错相延迟），并保持 LazyColumn 的 item 回收。
 - 搜索页只保留一组音源 chips，备用平台选择收进设置；输入关键词时必须显示可点可删的搜索历史。

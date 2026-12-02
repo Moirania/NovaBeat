@@ -4,7 +4,7 @@
 
 ## 主题
 
-`MaterialExpressiveTheme` 配 `MotionScheme.expressive()`。颜色方案为 48 个语义角色，种子色 #6750A4，浅色与深色各一套，Android 12 以上用 `dynamicLightColorScheme` 与 `dynamicDarkColorScheme` 接管 Monet 动态取色。强调色板用淡紫 #EADDFF、粉 #F3D9E8、浅蓝 #D3E4FD 作为 tertiary 与分类容器变体。屏幕只引用 `MaterialTheme.colorScheme` 的角色，不直接写死色值。27.1.0 另提供十套预设与自定义 HEX 种子色：由 HSL 派生成对角色，切换明暗、换预设、改种子色时对主要角色做 420ms 插值，减弱动效时退化为即时切换。Monet 开启时预设与自定义色不参与。纯黑模式只作用于深色背景与表面。
+`MaterialExpressiveTheme` 配 `MotionScheme.expressive()`。颜色方案为 48 个语义角色，种子色 #6750A4，浅色与深色各一套，Android 12 以上用 `dynamicLightColorScheme` 与 `dynamicDarkColorScheme` 接管 Monet 动态取色。强调色板用淡紫 #EADDFF、粉 #F3D9E8、浅蓝 #D3E4FD 作为 tertiary 与分类容器变体。屏幕只引用 `MaterialTheme.colorScheme` 的角色，不直接写死色值。另提供十套预设与自定义 HEX 种子色：由 HSL 派生成对角色，切换明暗、换预设、改种子色时对主要角色做 420ms 插值，减弱动效时退化为即时切换。Monet 开启时预设与自定义色不参与。纯黑模式只作用于深色背景与表面。
 
 形状为八档：4、8、12、16、20、28、32、48 dp。表达性容器取 32dp 大圆角，普通卡片取 20dp，迷你播放器与搜索框用胶囊。嵌套容器按 inner = outer − padding 处理。
 
