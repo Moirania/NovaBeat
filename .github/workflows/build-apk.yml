@@ -1,4 +1,4 @@
-name: Build NovaBeat debug APK
+name: Build NovaBeat release APK
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -39,11 +39,11 @@ jobs:
           echo "=== available 37 platforms ==="
           "$SM" --list 2>/dev/null | grep -E 'platforms;android-37|build-tools;36' | head -20
 
-      - name: Build debug APK
+      - name: Build release APK (R8)
         run: |
           set +e
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace --no-daemon 2>&1 | tee build-output.log
+          ./gradlew assembleRelease --stacktrace --no-daemon 2>&1 | tee build-output.log
           exit ${PIPESTATUS[0]}
 
       - name: Show errors
@@ -73,7 +73,23 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: novabeat-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: novabeat-release-apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: warn
 
+
+      - name: Publish APK for delivery
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          cp app/build/outputs/apk/release/*.apk /tmp/NovaBeat.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan ci-asset
+          find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          cp /tmp/NovaBeat.apk ./NovaBeat.apk
+          git add -f NovaBeat.apk
+          git commit -m "ci: apk 27.3.0"
+          git push --force origin ci-asset

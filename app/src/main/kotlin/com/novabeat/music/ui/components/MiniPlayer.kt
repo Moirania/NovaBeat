@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -21,9 +22,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -32,7 +33,7 @@ import com.novabeat.music.core.model.Track
 import com.novabeat.music.ui.theme.CardShape
 import kotlinx.coroutines.flow.StateFlow
 
-/** 全局迷你播放器：在主要页面间切换时保持状态，点击展开全屏播放页。 */
+/** 全局迷你播放器：进度条与胶囊共用同一个圆角裁剪，不再出现方角进度条戳出圆角。 */
 @Composable
 fun MiniPlayer(
     track: Track?,
@@ -50,46 +51,50 @@ fun MiniPlayer(
     val duration = pair.second.takeIf { it > 0 } ?: 1L
     val fraction = (pair.first.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
 
-    Column(
-        Modifier
-            .fillMaxWidth()
+    Box(
+        Modifier.fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
-            .background(MaterialTheme.colorScheme.secondaryContainer, CardShape)
+            .clip(CardShape)
+            .background(MaterialTheme.colorScheme.secondaryContainer)
             .clickable(role = Role.Button, onClick = onExpand),
     ) {
-        Box(
-            Modifier.fillMaxWidth().height(3.dp)
-                .background(MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.12f))
-        ) {
+        Column {
+            // 轨道与进度都用胶囊圆角，且被外层 CardShape 统一裁剪，左右端点与胶囊边缘严格对齐。
             Box(
-                Modifier.fillMaxWidth(fraction).height(3.dp)
-                    .background(MaterialTheme.colorScheme.primary)
-            )
-        }
-        Row(
-            Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Artwork(cover, 44.dp)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    subtitle.ifBlank { "正在播放" },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    maxLines = 1,
+                Modifier.fillMaxWidth().height(3.dp)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.12f)),
+            ) {
+                Box(
+                    Modifier.fillMaxWidth(fraction).height(3.dp)
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(MaterialTheme.colorScheme.primary),
                 )
             }
-            IconButton(onClick = onToggle) {
-                Icon(
-                    if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = if (playing) "暂停" else "播放",
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-            }
-            IconButton(onClick = onNext) {
-                Icon(Icons.Filled.SkipNext, contentDescription = "下一首")
+            Row(
+                Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Artwork(cover, 44.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    Text(
+                        subtitle.ifBlank { "正在播放" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                    )
+                }
+                IconButton(onClick = onToggle) {
+                    Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (playing) "暂停" else "播放",
+                        tint = MaterialTheme.colorScheme.primary)
+                }
+                IconButton(onClick = onNext) {
+                    Icon(Icons.Filled.SkipNext, contentDescription = "下一首")
+                }
             }
         }
     }

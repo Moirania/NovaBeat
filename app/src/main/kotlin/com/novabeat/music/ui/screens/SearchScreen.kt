@@ -1,9 +1,13 @@
 package com.novabeat.music.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -32,7 +37,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.Icon
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -48,10 +52,35 @@ import androidx.compose.ui.unit.dp
 import com.novabeat.music.core.model.MusicSource
 import com.novabeat.music.core.model.SearchTarget
 import com.novabeat.music.ui.NovaBeatViewModel
+import com.novabeat.music.ui.components.CookieLoadingGlyph
 import com.novabeat.music.ui.components.InlineMode
 import com.novabeat.music.ui.components.InlineStatus
 import com.novabeat.music.ui.components.SectionHeader
 import com.novabeat.music.ui.components.TrackRow
+import com.novabeat.music.ui.components.WrapRow
+
+/** 历史 chip：宽度跟着文字走，超长词用省略号，放不下自动折到下一行。 */
+@Composable
+private fun HistoryChip(word: String, compact: Boolean, onClick: () -> Unit, onRemove: () -> Unit) {
+    Row(
+        Modifier.heightIn(min = 40.dp).clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(start = 14.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            word,
+            style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 190.dp),
+        )
+        IconButton(onClick = onRemove, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Filled.Close, contentDescription = "删除搜索记录 $word",
+                modifier = Modifier.size(16.dp))
+        }
+    }
+}
 
 @Composable
 fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
@@ -103,32 +132,24 @@ fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                 }
             }
         }
-        if (vm.query.isBlank()) {
-            item { SectionHeader("搜索历史", "清空") { vm.clearSearchHistory() } }
-            if (vm.searchHistory.isEmpty()) {
-                item { InlineStatus(InlineMode.EMPTY, "还没有搜索历史。") }
-            } else {
-                item {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(vm.searchHistory.take(8), key = { it }) { word ->
-                            Row(
-                                Modifier.heightIn(min = 40.dp).clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                    .clickable(role = Role.Button) { vm.updateQuery(word); vm.search(word) }
-                                    .padding(start = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(word, style = chipTone, maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.width(112.dp))
-                                IconButton(onClick = { vm.removeSearch(word) }) {
-                                    Icon(Icons.Filled.Close, contentDescription = "删除搜索记录 $word")
-                                }
-                            }
-                        }
+
+        // 单一历史区：空闲时是 chip，输入时一样是 chip，不再出现两套样式。
+        item { SectionHeader("搜索历史", "清空") { vm.clearSearchHistory() } }
+        if (vm.searchHistory.isEmpty()) {
+            item { InlineStatus(InlineMode.EMPTY, "还没有搜索历史，检索一次后会记在这里。") }
+        } else {
+            item {
+                WrapRow(horizontalGap = 8.dp, verticalGap = 8.dp) {
+                    vm.searchHistory.take(10).forEach { word ->
+                        HistoryChip(word, widthDp < 360,
+                            onClick = { vm.updateQuery(word); vm.search(word) },
+                            onRemove = { vm.removeSearch(word) })
                     }
                 }
             }
+        }
+
+        if (vm.query.isBlank()) {
             item { SectionHeader("试试这样搜") }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -144,8 +165,6 @@ fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                 }
             }
         } else {
-            // 只保留一个搜索输入框；输入时显示历史记录，可点可单条删除。
-            item { SectionHeader("搜索历史", "清空") { vm.clearSearchHistory() } }
             item {
                 Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
                     .clickable(role = Role.Button) { vm.search() },
@@ -155,26 +174,8 @@ fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                     Spacer(Modifier.width(10.dp))
                     Text("搜索「${vm.query}」", style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.primary, maxLines = 1,
-                        modifier = Modifier.weight(1f))
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 }
-            }
-            if (vm.searchHistory.isEmpty()) {
-                item { InlineStatus(InlineMode.EMPTY, "还没有搜索历史，检索一次后会记在这里。") }
-            } else {
-                items(vm.searchHistory.take(6), key = { "hist_$it" }) { word ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
-                        .clickable(role = Role.Button) { vm.updateQuery(word); vm.search(word) },
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(word, style = MaterialTheme.typography.bodyLarge, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { vm.removeSearch(word) }) {
-                            Icon(Icons.Filled.Close, contentDescription = "删除搜索记录 $word")
-                        }
-                    }
-                }
-            }
-            if (vm.resolving) {
-                item { InlineStatus(InlineMode.LOADING, "正在解析播放链接…") }
             }
             item { SectionHeader("检索结果") }
             item {
@@ -183,16 +184,43 @@ fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (vm.searching) {
-                item { InlineStatus(InlineMode.LOADING, "正在检索音源…") }
+                // 检索中的饼干型形变指示，不再用静态音波柱。
+                item {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 96.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        CookieLoadingGlyph(48.dp)
+                        Spacer(Modifier.width(14.dp))
+                        Text("正在检索音源…", style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             } else if (vm.searchResults.isEmpty()) {
                 item { InlineStatus(InlineMode.EMPTY, "没有搜到内容，换个关键词或切换音源试试。") }
             } else {
-                items(vm.searchResults, key = { it.id }) { t ->
-                    TrackRow(t, { vm.playTrack(t, vm.searchResults) }, trailing = {
-                        IconButton(onClick = { vm.downloadTrack(t) }) {
-                            Icon(Icons.Filled.Download, contentDescription = "下载 ${t.title}")
+                item(key = "results_${vm.query}_${vm.searchResults.size}") {
+                    // 容器形变过渡：结果像从搜索框展开的一块饼干，缩放 + 上滑 + 淡入。
+                    AnimatedVisibility(
+                        visible = true,
+                        enter = scaleIn(initialScale = 0.94f) + slideInVertically { it / 5 } + fadeIn(),
+                        exit = fadeOut(),
+                    ) {
+                        Column {
+                            vm.searchResults.forEach { t ->
+                                TrackRow(t, { vm.playTrack(t, vm.searchResults) }, trailing = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (vm.resolvingId == t.id) {
+                                            CookieLoadingGlyph(28.dp)
+                                            Spacer(Modifier.width(6.dp))
+                                        }
+                                        IconButton(onClick = { vm.downloadTrack(t) }) {
+                                            Icon(Icons.Filled.Download, contentDescription = "下载 ${t.title}")
+                                        }
+                                    }
+                                })
+                            }
                         }
-                    })
+                    }
                 }
             }
         }

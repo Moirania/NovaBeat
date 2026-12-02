@@ -15,11 +15,14 @@ object Http {
     fun https(url: String): String =
         if (url.startsWith("http://") && !url.contains("qqfun.cn")) "https://" + url.removePrefix("http://") else url
 
-    /** 交给播放器的地址：去掉首尾空白，非备用接口的明文链接升级为 HTTPS。 */
-    fun playable(url: String): String {
+    /** 交给播放器的地址：只去掉空白。明文/HTTPS 由 PlaybackService 生成双候选后择优。 */
+    fun playable(url: String): String = url.trim()
+
+    /** 给一个 http 地址生成可回退的同站 https 版本；第三方小接口保持原样。 */
+    fun httpsVariant(url: String): String? {
         val u = url.trim()
-        if (u.startsWith("http://") && !u.contains("qqfun.cn")) return "https://" + u.removePrefix("http://")
-        return u
+        if (!u.startsWith("http://") || u.contains("qqfun.cn")) return null
+        return "https://" + u.removePrefix("http://")
     }
 
     suspend fun get(

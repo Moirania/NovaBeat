@@ -30,8 +30,11 @@ import com.novabeat.music.service.PlaybackService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
 
@@ -46,6 +49,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     private var service: PlaybackService? = null
     private var bound = false
     private var pending: Pair<PlayItem, List<String>>? = null
+    /** 本次启动内已解析过的直链，二次点同一首歌零延迟。 */
+    private val resolvedCache = LinkedHashMap<String, List<String>>(64, 0.75f, true)
 
     private val _settings = MutableStateFlow(UserSettings())
     val settings: StateFlow<UserSettings> = _settings.asStateFlow()
@@ -63,6 +68,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     var loading by mutableStateOf(false); private set
     var searching by mutableStateOf(false); private set
     var resolving by mutableStateOf(false); private set
+    /** 只标在正在解析的那一行，不再把整页搜索结果压成「正在解析播放链接」。 */
+    var resolvingId by mutableStateOf<String?>(null); private set
     var libraryTab by mutableStateOf(LibraryTab.LIKED); private set
     var searchTarget by mutableStateOf(SearchTarget.ALL); private set
     var selectedSource by mutableStateOf<MusicSource?>(null); private set
@@ -243,23 +250,49 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     // ---- 音乐播放 ----
     fun playTrack(track: Track, list: List<Track> = searchResults.ifEmpty { localTracks }) {
         viewModelScope.launch {
-            resolving = true
             queue = list.ifEmpty { listOf(track) }
             queueIndex = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
             currentEpisode = null
+            val direct = track.url.takeIf {
+                it.startsWith("http") || it.startsWith("content://") || it.startsWith("file://")
+            }
+            val cached = resolvedCache[track.id]
+            if (direct != null || cached != null) {
+                startPlayback(track, direct?.let { listOf(it) } ?: cached!!)
+                return@launch
+            }
+            // 两个解析通道并行，取第一个非空结果；总预算 9 秒，不再串行等满 26 秒。
+            resolving = true; resolvingId = track.id
             val s = settingsStore.settings.first()
-            var urls = withTimeoutOrNull(13_000) { music.resolveUrls(track, s) }.orEmpty()
-            if (urls.isEmpty()) urls = withTimeoutOrNull(13_000) { music.resolveByQuery(track.title, track.artist, s) }.orEmpty()
-            resolving = false
+            val urls = withTimeoutOrNull(9_000) {
+                val a = async { runCatching { music.resolveUrls(track, s) }.getOrDefault(emptyList()) }
+                val b = async { runCatching { music.resolveByQuery(track.title, track.artist, s) }.getOrDefault(emptyList()) }
+                try {
+                    val first = select<List<String>> { a.onAwait { it }; b.onAwait { it } }
+                    if (first.isNotEmpty()) first
+                    else (if (a.isCompleted) b.await() else a.await())
+                } finally { a.cancel(); b.cancel() }
+            }.orEmpty()
+            resolving = false; resolvingId = null
             if (urls.isEmpty()) {
                 snack = "取不到播放链接：版权受限或接口不可用。可切换音源、填写 Cookie，或换备用平台"
                 return@launch
             }
+            resolvedCache[track.id] = urls
+            startPlayback(track, urls)
+        }
+    }
+
+    /** 拿到直链后立刻起播；封面、最近播放、歌词在后台补，不阻塞播放按钮。 */
+    private fun startPlayback(track: Track, urls: List<String>) {
+        viewModelScope.launch {
+            val s = settingsStore.settings.first()
             val cover = if (track.coverUrl.isBlank()) runCatching { music.cover(track, s) }.getOrDefault("") else track.coverUrl
             val withCover = track.copy(coverUrl = cover)
             currentTrack = withCover.copy(url = urls.first())
+            lyrics = ""
             playOrPending(
-                PlayItem(track.id, track.title, track.artist, track.coverUrl, track.durationMs, false),
+                PlayItem(track.id, track.title, track.artist, cover, track.durationMs, false),
                 urls,
             )
             launch {
@@ -343,36 +376,45 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     val candidateTracks: List<Track> get() =
         (recent + localTracks + favorites + downloadedTracks + searchResults).distinctBy { it.id }
 
-    /** 歌曲下载：解析真实直链后存到应用私有目录，离线播放直接走 file://。 */
+    /** 歌曲下载：解析真实直链后写入公共「音乐/NovaBeat」，其他播放器与文件管理器可见。 */
     fun downloadTrack(track: Track) = viewModelScope.launch {
+        if (downloadedTracks.any { it.id == track.id }) { snack = "这首已经下载过了，去音乐库「下载内容」里找"; return@launch }
         downloadProgress = 0f
         val s = settingsStore.settings.first()
-        var urls = withTimeoutOrNull(13_000) { music.resolveUrls(track, s) }.orEmpty()
-        if (urls.isEmpty()) urls = withTimeoutOrNull(13_000) { music.resolveByQuery(track.title, track.artist, s) }.orEmpty()
+        val direct = track.url.takeIf { it.startsWith("http") }
+            ?: resolvedCache[track.id]?.firstOrNull()
+        val urls = if (direct != null) listOf(direct) else
+            withTimeoutOrNull(9_000) { music.resolveUrls(track, s) }.orEmpty()
+                .ifEmpty { withTimeoutOrNull(9_000) { music.resolveByQuery(track.title, track.artist, s) }.orEmpty() }
         if (urls.isEmpty()) {
             downloadProgress = null
             snack = "下载失败：取不到播放链接，切换音源或填写 Cookie 再试"
             return@launch
         }
-        val key = "song_${track.id.hashCode()}"
-        val r = downloadManager.download(urls.first(), key) { downloadProgress = it }
+        val referer = if (urls.first().contains("bilibili") || urls.first().contains("hdslb"))
+            "https://www.bilibili.com/" else ""
+        val r = downloadManager.downloadToMusic(
+            url = urls.first(), name = track.title, artist = track.artist,
+            referer = referer,
+        ) { downloadProgress = it }
         r.fold(
-            onSuccess = { path ->
+            onSuccess = { saved ->
                 val cover = if (track.coverUrl.isBlank()) runCatching { music.cover(track, s) }.getOrDefault("") else track.coverUrl
-                library.addTrackDownload(track.copy(url = path, coverUrl = cover, isLocal = true))
+                library.addTrackDownload(track.copy(url = saved.uri, coverUrl = cover, isLocal = true))
                 downloadedTracks = library.downloadedTracks()
-                snack = "已下载「${track.title}」，可在音乐库离线播放"
+                snack = "已保存到 ${saved.where}，可在文件管理器或其他播放器里打开"
             },
-            onFailure = { snack = "下载失败：${it.message?.take(50) ?: "网络不可用"}" }
+            onFailure = { snack = "下载失败：${it.message?.take(60) ?: "写不进音乐目录"}；Android 9 设备需允许存储权限" }
         )
         downloadProgress = null
     }
 
     fun removeTrackDownload(track: Track) = viewModelScope.launch {
-        downloadManager.delete("song_${track.id.hashCode()}")
+        downloadManager.deletePublic(track.url)                       // 新版公共文件
+        downloadManager.delete("song_${track.id.hashCode()}")        // 兼容 27.2.0 私有文件
         library.removeTrackDownload(track.id)
         downloadedTracks = library.downloadedTracks()
-        snack = "已删除下载"
+        snack = "已删除下载（文件与记录一起移除）"
     }
 
     // ---- 播客 ----

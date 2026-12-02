@@ -85,6 +85,10 @@ fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
         if (ok) vm.scanLocal() else vm.notify("未授予音频权限，本地音乐无法扫描；在线音源仍可使用")
     }
     val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    // Android 9 写公共音乐目录需要 WRITE_EXTERNAL_STORAGE；API 29+ 走 MediaStore 不需要。
+    val storageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (!ok) vm.notify("未授予存储权限，Android 9 下载的歌曲会保存到应用私有目录")
+    }
     LaunchedEffect(Unit) {
         if (ContextCompat.checkSelfPermission(context, audioPermission()) == PackageManager.PERMISSION_GRANTED) {
             vm.scanLocal()
@@ -94,6 +98,10 @@ fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            storageLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
     }
     LaunchedEffect(vm.snack) { vm.snack?.let { snackHost.showSnackbar(it); vm.clearSnack() } }

@@ -172,8 +172,11 @@ class PlaybackService : Service() {
     }
 
     fun play(item: PlayItem, urls: List<String>) {
-        candidates = urls.map { Http.playable(it) }
-            .filter { it.startsWith("http") || it.startsWith("content://") || it.startsWith("file://") }
+        // 明文地址同时给 http 与 https 两个候选，失败时 onPlayerError 自动换下一个。
+        candidates = urls.flatMap { raw ->
+            val u = Http.playable(raw)
+            listOfNotNull(u, Http.httpsVariant(u))
+        }.filter { it.startsWith("http") || it.startsWith("content://") || it.startsWith("file://") }
             .distinct()
         if (candidates.isEmpty()) {
             _errors.value = "这首暂时取不到播放链接。版权受限或接口不可用时，切换音源或填写 Cookie 试试"
@@ -190,10 +193,11 @@ class PlaybackService : Service() {
     private fun startCandidate() {
         val url = candidates.getOrNull(candidateIndex) ?: return
         player.setMediaItem(MediaItem.Builder().setUri(url).setMediaId(current?.id.orEmpty()).build())
-        player.playWhenReady = true
         player.setPlaybackParameters(PlaybackParameters(_state.value.speed))
         player.prepare()
-        if ((current?.startMs ?: 0L) > 0) player.seekTo(current!!.startMs)
+        if ((current?.startMs ?: 0L) > 0) player.seekTo(current!!.startMs) else player.seekTo(0L)
+        // 显式 play()：不依赖 playWhenReady 的残留状态，避免「点了没反应、要拉一下进度条才动」。
+        player.play()
         _errors.value = null
     }
 

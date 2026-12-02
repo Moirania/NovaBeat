@@ -12,8 +12,8 @@ android {
         applicationId = "com.novabeat.music"
         minSdk = 28
         targetSdk = 37
-        versionCode = 11
-        versionName = "27.2.0"
+        versionCode = 12
+        versionName = "27.3.0"
     }
 
     signingConfigs {
@@ -29,7 +29,24 @@ android {
         debug { signingConfig = signingConfigs.getByName("fixed") }
         release {
             signingConfig = signingConfigs.getByName("fixed")
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+    }
+
+    // 只保留手机主流 ABI；模拟器可用 debug 包。so 体积不大，但去掉 x86 能少一整套。
+    ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+
+    packaging {
+        resources {
+            excludes += setOf(
+                "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/DEPENDENCIES",
+                "META-INF/*.txt", "okhttp3/internal/publicsuffix/publicsuffixes.gz",
+            )
         }
     }
 

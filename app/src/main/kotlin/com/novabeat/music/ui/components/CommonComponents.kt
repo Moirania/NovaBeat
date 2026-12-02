@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,7 +58,6 @@ import com.novabeat.music.core.model.Track
 import com.novabeat.music.core.model.asClock
 import com.novabeat.music.ui.theme.CardShape
 import com.novabeat.music.ui.theme.HeroShape
-import kotlin.math.sin
 
 @Composable
 fun Artwork(
@@ -143,35 +143,95 @@ fun TrackRow(track: Track, onClick: () -> Unit, modifier: Modifier = Modifier,
 enum class InlineMode { LOADING, EMPTY, ERROR }
 
 /**
- * 加载指示：形状在 10dp 与 30dp 圆角间 morph，同时整体匀速旋转，
- * 内部三条音波按相位起伏。系统开启「移除动画」时退化为静态，
- * 满足 M3E 减弱动效的发布条件，不再是静止的多边形。
+ * 自适应换行容器：子项按自身内容宽度排布，放不下自动折行。
+ * 用于搜索历史 chip——不再把长词硬塞进固定 112dp 的胶囊里，也不会横向被裁切。
  */
 @Composable
-private fun AnimatedLoadingGlyph() {
+fun WrapRow(
+    modifier: Modifier = Modifier,
+    horizontalGap: Dp = 8.dp,
+    verticalGap: Dp = 8.dp,
+    content: @Composable () -> Unit,
+) {
+    Layout(content = content, modifier = modifier) { measurables, constraints ->
+        val h = horizontalGap.roundToPx()
+        val v = verticalGap.roundToPx()
+        val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+        val placeables = measurables.map { it.measure(childConstraints) }
+        val positions = mutableListOf<Pair<Int, Int>>()
+        var x = 0
+        var y = 0
+        var rowHeight = 0
+        var widest = 0
+        placeables.forEach { p ->
+            if (x > 0 && x + p.width > constraints.maxWidth) {
+                x = 0; y += rowHeight + v; rowHeight = 0
+            }
+            positions += x to y
+            x += p.width + h
+            rowHeight = maxOf(rowHeight, p.height)
+            widest = maxOf(widest, x - h)
+        }
+        val height = (y + rowHeight).coerceAtMost(constraints.maxHeight)
+        layout(widest.coerceAtMost(constraints.maxWidth), height) {
+            placeables.forEachIndexed { i, p -> p.placeRelative(positions[i].first, positions[i].second) }
+        }
+    }
+}
+
+/**
+ * 饼干型加载指示：四块圆角形状在「圆角方 / 饼干 / 胶囊」之间错相 morph，
+ * 整体匀速旋转并缩放，接近 Google Play 的容器形变语言，而不是静态音波柱。
+ * 系统开启「移除动画」时退化为静态四宫格。
+ */
+@Composable
+fun CookieLoadingGlyph(size: Dp = 54.dp) {
     val context = LocalContext.current
     val reduced = remember {
         Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     }
-    val infinite = rememberInfiniteTransition(label = "loading")
-    val rotation by infinite.animateFloat(0f, 360f,
-        infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart), label = "rotation")
-    val phase by infinite.animateFloat(0f, 1f,
-        infiniteRepeatable(tween(850, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "phase")
-    val radius = (10f + 20f * (if (reduced) 0.5f else phase)).dp
-
+    val infinite = rememberInfiniteTransition(label = "cookie")
+    val phase by infinite.animateFloat(
+        0f, 1f,
+        infiniteRepeatable(tween(1250, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "cookiePhase",
+    )
+    val turn by infinite.animateFloat(
+        0f, 360f,
+        infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
+        label = "cookieTurn",
+    )
+    val colors = listOf(
+        MaterialTheme.colorScheme.primary,
+        MaterialTheme.colorScheme.tertiary,
+        MaterialTheme.colorScheme.secondary,
+        MaterialTheme.colorScheme.primaryContainer,
+    )
+    val cell = size / 2.35f
     Box(
-        Modifier.size(54.dp)
-            .graphicsLayer { rotationZ = if (reduced) 0f else rotation }
-            .clip(RoundedCornerShape(radius))
-            .background(MaterialTheme.colorScheme.primaryContainer),
+        Modifier.size(size).graphicsLayer { rotationZ = if (reduced) 0f else turn },
         contentAlignment = Alignment.Center,
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            repeat(3) { i ->
-                val f = if (reduced) 0.5f else (0.5f + 0.5f * sin((phase * Math.PI * 2 + i * 1.6f)).toFloat())
-                Box(Modifier.size(5.dp, (9f + 18f * f).dp).clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary))
+        Column(verticalArrangement = Arrangement.spacedBy(size * 0.06f)) {
+            repeat(2) { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(size * 0.06f)) {
+                    repeat(2) { col ->
+                        val i = row * 2 + col
+                        val p = if (reduced) 0.5f else ((phase + i * 0.21f) % 1f)
+                        val wave = (kotlin.math.sin((p * Math.PI * 2).toFloat()) + 1f) / 2f
+                        val corner = (10f + 30f * wave).dp.coerceAtMost(cell / 2f)
+                        val scale = 0.70f + 0.30f * wave
+                        Box(
+                            Modifier.size(cell)
+                                .graphicsLayer {
+                                    scaleX = scale; scaleY = scale
+                                    alpha = 0.78f + 0.22f * wave
+                                }
+                                .clip(RoundedCornerShape(corner))
+                                .background(colors[i]),
+                        )
+                    }
+                }
             }
         }
     }
@@ -183,7 +243,7 @@ fun InlineStatus(mode: InlineMode, message: String, actionLabel: String? = null,
     Column(Modifier.fillMaxWidth().padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (mode == InlineMode.LOADING) AnimatedLoadingGlyph()
+        if (mode == InlineMode.LOADING) CookieLoadingGlyph()
         Text(message, style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (mode == InlineMode.ERROR && actionLabel != null) {
