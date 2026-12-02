@@ -51,6 +51,7 @@ import com.novabeat.music.ui.NovaBeatViewModel
 import com.novabeat.music.ui.components.InlineMode
 import com.novabeat.music.ui.components.InlineStatus
 import com.novabeat.music.ui.components.SectionHeader
+import com.novabeat.music.ui.components.TrackRow
 
 @Composable
 fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
