@@ -6,12 +6,12 @@ plugins {
 
 android {
     namespace = "com.novabeat.music"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.novabeat.music"
         minSdk = 28
-        targetSdk = 37
+        targetSdk = 36
         versionCode = 9
         versionName = "27.0.0"
     }
