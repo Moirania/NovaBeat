@@ -15,6 +15,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -42,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
@@ -79,7 +81,11 @@ fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
     }
     val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
-        if (ContextCompat.checkSelfPermission(context, audioPermission()) == PackageManager.PERMISSION_GRANTED) vm.scanLocal()
+        if (ContextCompat.checkSelfPermission(context, audioPermission()) == PackageManager.PERMISSION_GRANTED) {
+            vm.scanLocal()
+        } else {
+            audioLauncher.launch(audioPermission())
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -87,7 +93,14 @@ fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
     }
     LaunchedEffect(vm.snack) { vm.snack?.let { snackHost.showSnackbar(it); vm.clearSnack() } }
 
-    NovaBeatTheme(themeMode = settings.themeMode, dynamicColor = settings.dynamicColor) {
+    NovaBeatTheme(
+        themeMode = settings.themeMode,
+        dynamicColor = settings.dynamicColor,
+        themePreset = settings.themePreset,
+        customSeed = settings.customSeed,
+        pureBlack = settings.pureBlack,
+        reduceMotion = settings.reduceMotion,
+    ) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             // 全屏播放页 / 搜索 / 详情 / 赞助 与主框架之间用容器转场。
             AnimatedContent(
@@ -175,7 +188,8 @@ private fun MainScaffold(vm: NovaBeatViewModel, snackHost: SnackbarHostState, on
                         )
                     }
                 }
-                Box(Modifier.weight(1f).fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = 900.dp).fillMaxSize()) {
                     Column {
                         Box(Modifier.weight(1f)) { ScreenContent(vm, onSettings) }
                         MiniPlayer(
@@ -184,6 +198,7 @@ private fun MainScaffold(vm: NovaBeatViewModel, snackHost: SnackbarHostState, on
                             onExpand = { if (vm.currentEpisode != null) vm.openPodcastPlayer() else vm.openMusicPlayer() },
                             onToggle = { vm.togglePlay() }, onNext = { vm.next() },
                         )
+                    }
                     }
                 }
             }

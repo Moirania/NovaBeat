@@ -15,6 +15,13 @@ object Http {
     fun https(url: String): String =
         if (url.startsWith("http://") && !url.contains("qqfun.cn")) "https://" + url.removePrefix("http://") else url
 
+    /** 交给播放器的地址：去掉首尾空白，非备用接口的明文链接升级为 HTTPS。 */
+    fun playable(url: String): String {
+        val u = url.trim()
+        if (u.startsWith("http://") && !u.contains("qqfun.cn")) return "https://" + u.removePrefix("http://")
+        return u
+    }
+
     suspend fun get(
         urlStr: String,
         headers: Map<String, String> = emptyMap(),
@@ -23,8 +30,8 @@ object Http {
         val conn = URL(urlStr).openConnection() as HttpURLConnection
         try {
             conn.requestMethod = if (postBody == null) "GET" else "POST"
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 20_000
+            conn.connectTimeout = 8_000
+            conn.readTimeout = 12_000
             conn.setRequestProperty("User-Agent", UA)
             conn.setRequestProperty("Accept", "application/json, text/plain, */*")
             headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }

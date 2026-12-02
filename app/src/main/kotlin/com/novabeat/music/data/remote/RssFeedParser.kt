@@ -44,10 +44,13 @@ class RssFeedParser {
                                 inItem = true
                                 itemTitle = ""; itemDesc = ""; itemAudio = ""; itemDate = ""; itemCover = ""
                             }
-                            "enclosure" -> if (inItem) {
+                            "enclosure", "media:content", "content" -> if (inItem) {
                                 val u = parser.getAttributeValue(null, "url").orEmpty()
+                                    .ifBlank { parser.getAttributeValue(null, "src").orEmpty() }
                                 val type = parser.getAttributeValue(null, "type").orEmpty()
-                                if (u.isNotBlank() && (type.startsWith("audio") || type.isBlank())) itemAudio = u
+                                val looksAudio = type.startsWith("audio") || type.isBlank() ||
+                                        u.substringBefore("?").lowercase().let { it.endsWith(".mp3") || it.endsWith(".m4a") || it.endsWith(".aac") || it.endsWith(".ogg") }
+                                if (u.isNotBlank() && looksAudio && itemAudio.isBlank()) itemAudio = u
                             }
                             "link" -> if (inItem) {
                                 val rel = parser.getAttributeValue(null, "rel").orEmpty()

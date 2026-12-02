@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- 备用音源为用户提供的 HTTP 明文接口；其余链接在客户端统一升级 HTTPS。 -->
+    <!-- 播客订阅源由用户自行填写，部分节目仍下发 http 音频直链。
+         客户端优先升级 HTTPS，升级失败时保留明文回退，避免整集无法播放。 -->
+    <base-config cleartextTrafficPermitted="true" />
+    <!-- 备用音源为第三方 HTTP 明文接口。 -->
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="true">qqfun.cn</domain>
     </domain-config>

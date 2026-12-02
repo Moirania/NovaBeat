@@ -1,12 +1,19 @@
 package com.novabeat.music.ui.components
 
+import android.provider.Settings
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -29,15 +37,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -47,8 +57,8 @@ import com.novabeat.music.core.model.Track
 import com.novabeat.music.core.model.asClock
 import com.novabeat.music.ui.theme.CardShape
 import com.novabeat.music.ui.theme.HeroShape
+import kotlin.math.sin
 
-/** 封面：真实 URL 走 Coil，缺失时用语义色几何占位，不伪造专辑图。 */
 @Composable
 fun Artwork(
     url: String,
@@ -60,144 +70,71 @@ fun Artwork(
     Box(
         modifier.size(size).clip(shape).background(
             Brush.linearGradient(
-                listOf(
-                    MaterialTheme.colorScheme.primaryContainer,
-                    MaterialTheme.colorScheme.tertiaryContainer,
-                ),
+                listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.tertiaryContainer),
                 start = Offset(0f, 0f), end = Offset(size.value * 4f, size.value * 4f),
             )
         )
     ) {
         if (url.isNotBlank()) {
-            AsyncImage(
-                model = url,
-                contentDescription = "封面",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+            AsyncImage(model = url, contentDescription = "封面", contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize())
         } else {
-            Icon(
-                icon,
-                contentDescription = null,
+            Icon(icon, contentDescription = null,
                 tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
-                modifier = Modifier.size(size * 0.38f).align(Alignment.Center),
-            )
+                modifier = Modifier.size(size * 0.38f).align(Alignment.Center))
         }
     }
 }
 
 @Composable
 fun SectionHeader(title: String, action: String? = null, onAction: () -> Unit = {}) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(title, style = MaterialTheme.typography.headlineSmallEmphasized)
-        Spacer(Modifier.weight(1f))
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.headlineSmallEmphasized,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false))
+        Spacer(Modifier.width(8.dp))
         if (action != null) {
-            Text(
-                action,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.clickable(role = Role.Button, onClick = onAction).padding(8.dp),
-            )
+            Text(action, style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary, maxLines = 1,
+                modifier = Modifier.clickable(role = Role.Button, onClick = onAction).padding(8.dp))
         }
     }
 }
 
-/** 表达性容器：32dp 大圆角、柔和渐变、单一强调信息，不逐行套卡片。 */
 @Composable
-fun ExpressiveHero(
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+fun ExpressiveHero(title: String, subtitle: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Box(
-        modifier
-            .fillMaxWidth()
-            .height(168.dp)
-            .clip(HeroShape)
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        MaterialTheme.colorScheme.primary,
-                        MaterialTheme.colorScheme.tertiary,
-                    )
-                )
-            )
+        modifier.fillMaxWidth().height(168.dp).clip(HeroShape)
+            .background(Brush.linearGradient(listOf(
+                MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)))
             .clickable(role = Role.Button, onClick = onClick),
     ) {
-        Box(
-            Modifier.size(180.dp).align(Alignment.BottomEnd)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.18f))
-        )
+        Box(Modifier.size(180.dp).align(Alignment.BottomEnd).clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.18f)))
         Column(Modifier.align(Alignment.BottomStart).padding(22.dp)) {
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.labelLargeEmphasized,
-                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
-            )
-            Text(
-                title,
-                style = MaterialTheme.typography.headlineMediumEmphasized,
-                color = MaterialTheme.colorScheme.onPrimary,
-                maxLines = 2,
-            )
+            Text(subtitle, style = MaterialTheme.typography.labelLargeEmphasized,
+                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f), maxLines = 1)
+            Text(title, style = MaterialTheme.typography.headlineMediumEmphasized,
+                color = MaterialTheme.colorScheme.onPrimary, maxLines = 2)
         }
     }
 }
 
 @Composable
-fun SampleBadge() {
-    Text(
-        "示例",
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSecondaryContainer,
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(MaterialTheme.colorScheme.secondaryContainer)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-    )
-}
-
-@Composable
-fun TrackRow(
-    track: Track,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    trailing: @Composable () -> Unit = {},
-) {
-    Row(
-        modifier.fillMaxWidth().heightIn(min = 72.dp)
-            .clickable(role = Role.Button, onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+fun TrackRow(track: Track, onClick: () -> Unit, modifier: Modifier = Modifier,
+             trailing: @Composable () -> Unit = {}) {
+    Row(modifier.fillMaxWidth().heightIn(min = 72.dp)
+        .clickable(role = Role.Button, onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
         Artwork(track.coverUrl, 56.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    track.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (track.sample) { Spacer(Modifier.width(6.dp)); SampleBadge() }
-            }
-            Text(
-                buildString {
-                    append(track.artist.ifBlank { "未知艺人" })
-                    append(" · ")
-                    append(track.source.label)
-                    if (track.durationMs > 0) { append(" · "); append(track.durationMs.asClock()) }
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
+            Text(track.title, style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+            Text(buildString {
+                append(track.artist.ifBlank { "未知艺人" }); append(" · "); append(track.source.label)
+                if (track.durationMs > 0) { append(" · "); append(track.durationMs.asClock()) }
+            }, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
         trailing()
     }
@@ -205,46 +142,67 @@ fun TrackRow(
 
 enum class InlineMode { LOADING, EMPTY, ERROR }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+/**
+ * 加载指示：形状在 10dp 与 30dp 圆角间 morph，同时整体匀速旋转，
+ * 内部三条音波按相位起伏。系统开启「移除动画」时退化为静态，
+ * 满足 M3E 减弱动效的发布条件，不再是静止的多边形。
+ */
 @Composable
-fun InlineStatus(mode: InlineMode, message: String, actionLabel: String? = null, onAction: () -> Unit = {}) {
-    Column(
-        Modifier.fillMaxWidth().padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+private fun AnimatedLoadingGlyph() {
+    val context = LocalContext.current
+    val reduced = remember {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }
+    val infinite = rememberInfiniteTransition(label = "loading")
+    val rotation by infinite.animateFloat(0f, 360f,
+        infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart), label = "rotation")
+    val phase by infinite.animateFloat(0f, 1f,
+        infiniteRepeatable(tween(850, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "phase")
+    val radius = (10f + 20f * (if (reduced) 0.5f else phase)).dp
+
+    Box(
+        Modifier.size(54.dp)
+            .graphicsLayer { rotationZ = if (reduced) 0f else rotation }
+            .clip(RoundedCornerShape(radius))
+            .background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center,
     ) {
-        if (mode == InlineMode.LOADING) {
-            androidx.compose.material3.LoadingIndicator(progress = { 0.35f })
-        }
-        Text(
-            message,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (mode == InlineMode.ERROR && actionLabel != null) {
-            androidx.compose.material3.Button(onClick = onAction) { Text(actionLabel) }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            repeat(3) { i ->
+                val f = if (reduced) 0.5f else (0.5f + 0.5f * sin((phase * Math.PI * 2 + i * 1.6f)).toFloat())
+                Box(Modifier.size(5.dp, (9f + 18f * f).dp).clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary))
+            }
         }
     }
 }
 
-/** M3E ButtonGroup：多个同组动作，放不下时自动进溢出菜单。 */
+@Composable
+fun InlineStatus(mode: InlineMode, message: String, actionLabel: String? = null,
+                 onAction: () -> Unit = {}) {
+    Column(Modifier.fillMaxWidth().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (mode == InlineMode.LOADING) AnimatedLoadingGlyph()
+        Text(message, style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (mode == InlineMode.ERROR && actionLabel != null) {
+            Button(onClick = onAction) { Text(actionLabel) }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun QuickActionGroup(labels: List<String>, onSelect: (Int) -> Unit) {
-    ButtonGroup(
-        overflowIndicator = { state -> ButtonGroupDefaults.OverflowIndicator(state) },
-    ) {
+    ButtonGroup(overflowIndicator = { state -> ButtonGroupDefaults.OverflowIndicator(state) }) {
         labels.forEachIndexed { index, label ->
-            clickableItem(
-                onClick = { onSelect(index) },
-                label = label,
-                icon = { Icon(Icons.Filled.GraphicEq, contentDescription = null) },
-            )
+            clickableItem(onClick = { onSelect(index) }, label = label,
+                icon = { Icon(Icons.Filled.GraphicEq, contentDescription = null) })
         }
     }
 }
 
-/** 播放键形状 morph：播放时收成胶囊，暂停时回到圆形，走 MotionScheme 空间弹簧。 */
 @Composable
 fun morphPlayShape(playing: Boolean): Shape {
     val radius by animateDpAsState(

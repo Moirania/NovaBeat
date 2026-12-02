@@ -1,27 +1,129 @@
 package com.novabeat.music.ui.theme
 
 import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.novabeat.music.core.model.ThemeMode
+import com.novabeat.music.core.model.ThemePreset
+
+/** 把 #RRGGBB 或 RRGGBB 解析为种子色，非法输入返回 null。 */
+private fun parseSeed(text: String): Color? {
+    val t = text.trim().removePrefix("#")
+    if (t.length != 6 && t.length != 8) return null
+    return runCatching {
+        val v = t.toLong(16)
+        if (t.length == 6) Color((0xFF000000L or v).toInt()) else Color(v.toInt())
+    }.getOrNull()
+}
+
+private fun rgbToHsl(c: Color): Triple<Float, Float, Float> {
+    val r = c.red; val g = c.green; val b = c.blue
+    val max = maxOf(r, g, b); val min = minOf(r, g, b)
+    val l = (max + min) / 2f
+    if (max == min) return Triple(0f, 0f, l)
+    val d = max - min
+    val s = if (l > 0.5f) d / (2f - max - min) else d / (max + min)
+    val h = when (max) {
+        r -> ((g - b) / d + (if (g < b) 6f else 0f))
+        g -> ((b - r) / d + 2f)
+        else -> ((r - g) / d + 4f)
+    } * 60f
+    return Triple((h + 360f) % 360f, s, l)
+}
+
+private fun hsl(h: Float, s: Float, l: Float) = Color.hsl((h + 360f) % 360f, s.coerceIn(0f, 1f), l.coerceIn(0f, 1f))
+
+/**
+ * 由单个种子色派生一套成对语义角色。自定义主题是产品侧的色彩推导，
+ * 不是官方 HCT 生成器；M3E 契约要求屏幕只引用角色，不写死色值，这里满足。
+ */
+private fun schemeFromSeed(seed: Color, dark: Boolean, pureBlack: Boolean): ColorScheme {
+    val (h, s, l) = rgbToHsl(seed)
+    val base = l.coerceIn(0.35f, 0.62f)
+    val primary = if (dark) hsl(h, s * 0.55f, 0.80f) else hsl(h, s, base)
+    val onPrimary = if (dark) hsl(h, 0.35f, 0.16f) else Color.White
+    val primaryContainer = if (dark) hsl(h, 0.35f, 0.28f) else hsl(h, 0.45f, 0.90f)
+    val onPrimaryContainer = if (dark) hsl(h, 0.45f, 0.92f) else hsl(h, 0.50f, 0.18f)
+    val secondary = hsl(h + 25f, s * 0.42f, if (dark) 0.78f else 0.38f)
+    val onSecondary = if (dark) hsl(h, 0.22f, 0.14f) else Color.White
+    val secondaryContainer = if (dark) hsl(h + 25f, 0.22f, 0.26f) else hsl(h + 25f, 0.28f, 0.91f)
+    val onSecondaryContainer = if (dark) hsl(h, 0.20f, 0.92f) else hsl(h, 0.30f, 0.20f)
+    val tertiary = hsl(h + 70f, 0.32f, if (dark) 0.78f else 0.40f)
+    val onTertiary = if (dark) hsl(h, 0.22f, 0.14f) else Color.White
+    val tertiaryContainer = if (dark) hsl(h + 70f, 0.24f, 0.27f) else hsl(h + 70f, 0.34f, 0.91f)
+    val onTertiaryContainer = if (dark) hsl(h, 0.20f, 0.92f) else hsl(h + 70f, 0.32f, 0.20f)
+    val bgL = if (dark) if (pureBlack) 0f else 0.065f else 0.985f
+    val background = if (pureBlack && dark) Color.Black else hsl(h, if (dark) 0.10f else 0.06f, bgL)
+    val onBackground = if (dark) hsl(h, 0.08f, 0.90f) else hsl(h, 0.12f, 0.14f)
+    val surface = background
+    val onSurface = onBackground
+    val surfaceContainer = if (pureBlack && dark) Color(0xFF101010) else hsl(h, if (dark) 0.09f else 0.07f, if (dark) 0.12f else 0.95f)
+    val surfaceContainerHigh = if (pureBlack && dark) Color(0xFF181818) else hsl(h, if (dark) 0.09f else 0.07f, if (dark) 0.16f else 0.92f)
+    val surfaceContainerHighest = if (pureBlack && dark) Color(0xFF202020) else hsl(h, if (dark) 0.08f else 0.07f, if (dark) 0.20f else 0.89f)
+    val surfaceVariant = hsl(h, 0.14f, if (dark) 0.24f else 0.90f)
+    val onSurfaceVariant = hsl(h, 0.10f, if (dark) 0.78f else 0.34f)
+    val outline = hsl(h, 0.10f, if (dark) 0.62f else 0.50f)
+    val outlineVariant = hsl(h, 0.10f, if (dark) 0.32f else 0.80f)
+    val error = if (dark) Color(0xFFF2B8B5) else Color(0xFFB3261E)
+    val onError = if (dark) Color(0xFF601410) else Color.White
+    val errorContainer = if (dark) Color(0xFF8C1D18) else Color(0xFFF9DEDC)
+    val onErrorContainer = if (dark) Color(0xFFF9DEDC) else Color(0xFF410E0B)
+
+    val common = { b: ColorScheme -> b }
+    return if (dark) darkColorScheme(
+        primary = primary, onPrimary = onPrimary, primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer, secondary = secondary, onSecondary = onSecondary,
+        secondaryContainer = secondaryContainer, onSecondaryContainer = onSecondaryContainer,
+        tertiary = tertiary, onTertiary = onTertiary, tertiaryContainer = tertiaryContainer,
+        onTertiaryContainer = onTertiaryContainer, background = background, onBackground = onBackground,
+        surface = surface, onSurface = onSurface, surfaceVariant = surfaceVariant, onSurfaceVariant = onSurfaceVariant,
+        surfaceContainer = surfaceContainer, surfaceContainerHigh = surfaceContainerHigh,
+        surfaceContainerHighest = surfaceContainerHighest, outline = outline, outlineVariant = outlineVariant,
+        error = error, onError = onError, errorContainer = errorContainer, onErrorContainer = onErrorContainer,
+        surfaceTint = primary, inversePrimary = hsl(h, s, 0.42f),
+        scrim = Color.Black,
+    ).let(common) else lightColorScheme(
+        primary = primary, onPrimary = onPrimary, primaryContainer = primaryContainer,
+        onPrimaryContainer = onPrimaryContainer, secondary = secondary, onSecondary = onSecondary,
+        secondaryContainer = secondaryContainer, onSecondaryContainer = onSecondaryContainer,
+        tertiary = tertiary, onTertiary = onTertiary, tertiaryContainer = tertiaryContainer,
+        onTertiaryContainer = onTertiaryContainer, background = background, onBackground = onBackground,
+        surface = surface, onSurface = onSurface, surfaceVariant = surfaceVariant, onSurfaceVariant = onSurfaceVariant,
+        surfaceContainer = surfaceContainer, surfaceContainerHigh = surfaceContainerHigh,
+        surfaceContainerHighest = surfaceContainerHighest, outline = outline, outlineVariant = outlineVariant,
+        error = error, onError = onError, errorContainer = errorContainer, onErrorContainer = onErrorContainer,
+        surfaceTint = primary, inversePrimary = hsl(h, s * 0.6f, 0.82f),
+        scrim = Color.Black,
+    ).let(common)
+}
 
 /**
  * Material 3 Expressive 主题入口。
- * - MaterialExpressiveTheme：默认的 expressive 色板与 expressive 动效
- * - MotionScheme.expressive()：默认空间弹簧 damping 0.8 / stiffness 380，
- *   快速 0.6 / 800，慢速 0.8 / 200；effects 恒为 damping 1.0 无过冲
- * - Android 12+ 走 Monet 动态取色，低版本回退到 #6750A4 种子色板
- * - 系统「移除动画」开启时 MotionScheme 自动退化，不再手写分支
+ * 切换明暗 / 换预设 / 改自定义种子色时，对关键语义角色做 420ms 颜色插值，
+ * 其余角色跟随目标色板；减弱动态效果时退化为即时切换。
  */
 @Composable
 fun NovaBeatTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
+    themePreset: ThemePreset = ThemePreset.VIOLET,
+    customSeed: String = "",
+    pureBlack: Boolean = false,
+    reduceMotion: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -30,15 +132,34 @@ fun NovaBeatTheme(
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
+    val target = remember(themeMode, dynamicColor, themePreset, customSeed, pureBlack, darkTheme) {
+        val seed = parseSeed(customSeed) ?: parseSeed(themePreset.seedHex) ?: Color(0xFF6750A4)
+        if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val dyn = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            if (pureBlack && darkTheme) dyn.copy(background = Color.Black, surface = Color.Black) else dyn
+        } else schemeFromSeed(seed, darkTheme, pureBlack)
     }
 
+    val spec = if (reduceMotion) snap<Color>() else tween<Color>(420)
+    val primary by animateColorAsState(target.primary, spec, label = "primary")
+    val onPrimary by animateColorAsState(target.onPrimary, spec, label = "onPrimary")
+    val primaryContainer by animateColorAsState(target.primaryContainer, spec, label = "primaryContainer")
+    val secondary by animateColorAsState(target.secondary, spec, label = "secondary")
+    val tertiary by animateColorAsState(target.tertiary, spec, label = "tertiary")
+    val background by animateColorAsState(target.background, spec, label = "background")
+    val surface by animateColorAsState(target.surface, spec, label = "surface")
+    val onSurface by animateColorAsState(target.onSurface, spec, label = "onSurface")
+    val surfaceContainer by animateColorAsState(target.surfaceContainer, spec, label = "surfaceContainer")
+    val outline by animateColorAsState(target.outline, spec, label = "outline")
+
+    val scheme = target.copy(
+        primary = primary, onPrimary = onPrimary, primaryContainer = primaryContainer,
+        secondary = secondary, tertiary = tertiary, background = background, surface = surface,
+        onSurface = onSurface, surfaceContainer = surfaceContainer, outline = outline,
+    )
+
     MaterialExpressiveTheme(
-        colorScheme = colorScheme,
+        colorScheme = scheme,
         motionScheme = MotionScheme.expressive(),
         typography = AppTypography,
         shapes = AppShapes,

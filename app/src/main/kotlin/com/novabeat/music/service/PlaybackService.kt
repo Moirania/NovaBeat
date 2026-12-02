@@ -29,6 +29,7 @@ import androidx.media3.session.MediaSession
 import com.novabeat.music.MainActivity
 import com.novabeat.music.R
 import com.novabeat.music.core.model.RepeatMode
+import com.novabeat.music.data.remote.Http
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -96,9 +97,21 @@ class PlaybackService : Service() {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(UA)
             .setAllowCrossProtocolRedirects(true)
-            .setDefaultRequestProperties(mapOf("Referer" to "https://www.bilibili.com/", "Origin" to "https://www.bilibili.com"))
-        // 请求头统一在 DefaultHttpDataSource 注入，B站 CDN 的 Referer 校验由此满足。
-        val resolving = ResolvingDataSource.Factory(http) { spec: DataSpec -> spec }
+            .setDefaultRequestProperties(mapOf("Accept" to "*/*"))
+        // 按域名注入请求头：B站 CDN 需要 Referer / Origin，网易云 CDN 需要自家 Referer；
+        // 其余域名保持干净请求，避免把 B站头带去第三方接口。
+        val resolving = ResolvingDataSource.Factory(http) { spec: DataSpec ->
+            val host = spec.uri.host.orEmpty()
+            val h = mutableMapOf<String, String>()
+            when {
+                host.contains("bilibili") || host.contains("hdslb") || host.contains("bili") -> {
+                    h["Referer"] = "https://www.bilibili.com/"
+                    h["Origin"] = "https://www.bilibili.com"
+                }
+                host.contains("163.com") || host.contains("126.net") -> h["Referer"] = "https://music.163.com/"
+            }
+            if (h.isEmpty()) spec else spec.buildUpon().setHttpRequestHeaders(h).build()
+        }
         val dataSource = DefaultDataSource.Factory(this, resolving)
         player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
@@ -135,10 +148,8 @@ class PlaybackService : Service() {
 
     private val progressRunnable = object : Runnable {
         override fun run() {
-            if (player.isPlaying) {
-                val d = player.duration.coerceAtLeast(0L)
-                _progress.value = player.currentPosition.coerceAtLeast(0L) to d
-            }
+            val d = player.duration.coerceAtLeast(0L)
+            _progress.value = player.currentPosition.coerceAtLeast(0L) to d
             val end = _state.value.sleepEndsAt
             if (end > 0 && System.currentTimeMillis() >= end) {
                 player.pause()
@@ -160,7 +171,9 @@ class PlaybackService : Service() {
     }
 
     fun play(item: PlayItem, urls: List<String>) {
-        candidates = urls.filter { it.startsWith("http") || it.startsWith("content://") || it.startsWith("file://") }.distinct()
+        candidates = urls.map { Http.playable(it) }
+            .filter { it.startsWith("http") || it.startsWith("content://") || it.startsWith("file://") }
+            .distinct()
         if (candidates.isEmpty()) {
             _errors.value = "这首暂时取不到播放链接。版权受限或接口不可用时，切换音源或填写 Cookie 试试"
             return

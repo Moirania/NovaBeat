@@ -59,6 +59,7 @@ class LibraryRepository(private val dao: LocalRecordDao, private val gson: Gson)
     }
     suspend fun addSearch(word: String) = put(RecordKind.SEARCH, word, word)
     suspend fun clearSearch() = withContext(Dispatchers.IO) { dao.clearKind(RecordKind.SEARCH) }
+    suspend fun removeSearch(word: String) = withContext(Dispatchers.IO) { dao.delete(word) }
 
     suspend fun progress(episodeId: String): Long = withContext(Dispatchers.IO) {
         dao.byKey("progress_$episodeId")?.payload?.toLongOrNull() ?: 0L

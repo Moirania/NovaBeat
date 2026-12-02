@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.novabeat.music.core.model.ThemeMode
+import com.novabeat.music.core.model.ThemePreset
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -17,13 +18,19 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 
 data class UserSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val dynamicColor: Boolean = true,
+    val dynamicColor: Boolean = false,
     val reduceMotion: Boolean = false,
+    val themePreset: ThemePreset = ThemePreset.VIOLET,
+    val customSeed: String = "",
+    val pureBlack: Boolean = false,
+    val displayName: String = "",
+    val avatarUri: String = "",
     val speed: Float = 1.0f,
     val sleepMinutes: Int = 0,
     val neteaseCookie: String = "",
     val biliCookie: String = "",
     val backupBase: String = "http://qqfun.cn/api/",
+    val backupPlatform: String = "qq",
     val lastDeviceName: String = "本设备",
 )
 
@@ -32,24 +39,36 @@ class SettingsStore(private val context: Context) {
         val THEME = stringPreferencesKey("theme")
         val DYNAMIC = booleanPreferencesKey("dynamic_color")
         val REDUCE = booleanPreferencesKey("reduce_motion")
+        val PRESET = stringPreferencesKey("theme_preset")
+        val CUSTOM_SEED = stringPreferencesKey("custom_seed")
+        val PURE_BLACK = booleanPreferencesKey("pure_black")
+        val DISPLAY_NAME = stringPreferencesKey("display_name")
+        val AVATAR_URI = stringPreferencesKey("avatar_uri")
         val SPEED = floatPreferencesKey("speed")
         val SLEEP = intPreferencesKey("sleep_minutes")
         val NETEASE = stringPreferencesKey("netease_cookie")
         val BILI = stringPreferencesKey("bili_cookie")
         val BACKUP = stringPreferencesKey("backup_base")
+        val BACKUP_PLATFORM = stringPreferencesKey("backup_platform")
         val DEVICE = stringPreferencesKey("last_device")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { p ->
         UserSettings(
             themeMode = runCatching { ThemeMode.valueOf(p[Keys.THEME] ?: ThemeMode.SYSTEM.name) }.getOrDefault(ThemeMode.SYSTEM),
-            dynamicColor = p[Keys.DYNAMIC] ?: true,
+            dynamicColor = p[Keys.DYNAMIC] ?: false,
             reduceMotion = p[Keys.REDUCE] ?: false,
+            themePreset = runCatching { ThemePreset.valueOf(p[Keys.PRESET] ?: ThemePreset.VIOLET.name) }.getOrDefault(ThemePreset.VIOLET),
+            customSeed = p[Keys.CUSTOM_SEED].orEmpty(),
+            pureBlack = p[Keys.PURE_BLACK] ?: false,
+            displayName = p[Keys.DISPLAY_NAME].orEmpty(),
+            avatarUri = p[Keys.AVATAR_URI].orEmpty(),
             speed = p[Keys.SPEED] ?: 1.0f,
             sleepMinutes = p[Keys.SLEEP] ?: 0,
             neteaseCookie = p[Keys.NETEASE].orEmpty(),
             biliCookie = p[Keys.BILI].orEmpty(),
             backupBase = p[Keys.BACKUP] ?: "http://qqfun.cn/api/",
+            backupPlatform = p[Keys.BACKUP_PLATFORM] ?: "qq",
             lastDeviceName = p[Keys.DEVICE] ?: "本设备",
         )
     }
@@ -57,11 +76,17 @@ class SettingsStore(private val context: Context) {
     suspend fun setTheme(value: ThemeMode) = edit { it[Keys.THEME] = value.name }
     suspend fun setDynamic(value: Boolean) = edit { it[Keys.DYNAMIC] = value }
     suspend fun setReduceMotion(value: Boolean) = edit { it[Keys.REDUCE] = value }
+    suspend fun setThemePreset(value: ThemePreset) = edit { it[Keys.PRESET] = value.name }
+    suspend fun setCustomSeed(value: String) = edit { it[Keys.CUSTOM_SEED] = value }
+    suspend fun setPureBlack(value: Boolean) = edit { it[Keys.PURE_BLACK] = value }
+    suspend fun setDisplayName(value: String) = edit { it[Keys.DISPLAY_NAME] = value }
+    suspend fun setAvatarUri(value: String) = edit { it[Keys.AVATAR_URI] = value }
     suspend fun setSpeed(value: Float) = edit { it[Keys.SPEED] = value }
     suspend fun setSleep(minutes: Int) = edit { it[Keys.SLEEP] = minutes }
     suspend fun setNeteaseCookie(value: String) = edit { it[Keys.NETEASE] = value }
     suspend fun setBiliCookie(value: String) = edit { it[Keys.BILI] = value }
     suspend fun setBackupBase(value: String) = edit { it[Keys.BACKUP] = value }
+    suspend fun setBackupPlatform(value: String) = edit { it[Keys.BACKUP_PLATFORM] = value }
     suspend fun setDevice(value: String) = edit { it[Keys.DEVICE] = value }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {

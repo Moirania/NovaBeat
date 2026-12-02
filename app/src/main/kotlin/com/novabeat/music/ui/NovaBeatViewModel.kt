@@ -7,7 +7,6 @@ import android.content.ServiceConnection
 import android.os.IBinder
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -21,7 +20,9 @@ import com.novabeat.music.core.model.RepeatMode
 import com.novabeat.music.core.model.SampleData
 import com.novabeat.music.core.model.SearchTarget
 import com.novabeat.music.core.model.ThemeMode
+import com.novabeat.music.core.model.ThemePreset
 import com.novabeat.music.core.model.Track
+import com.novabeat.music.data.remote.Http
 import com.novabeat.music.data.settings.UserSettings
 import com.novabeat.music.di.AppGraph
 import com.novabeat.music.service.PlayItem
@@ -30,8 +31,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlin.random.Random
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.random.Random
 
 class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     private val graph = AppGraph.get(app)
@@ -42,13 +44,13 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
 
     private var service: PlaybackService? = null
     private var bound = false
+    private var pending: Pair<PlayItem, List<String>>? = null
 
     private val _settings = MutableStateFlow(UserSettings())
     val settings: StateFlow<UserSettings> = _settings.asStateFlow()
     private val _progress = MutableStateFlow(0L to 0L)
     val progress: StateFlow<Pair<Long, Long>> = _progress.asStateFlow()
 
-    // 导航与浮层
     var destination by mutableStateOf(Destination.HOME); private set
     var showMusicPlayer by mutableStateOf(false); private set
     var showPodcastPlayer by mutableStateOf(false); private set
@@ -58,13 +60,15 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     var detailPodcast by mutableStateOf<Podcast?>(null); private set
     var snack by mutableStateOf<String?>(null); private set
     var loading by mutableStateOf(false); private set
+    var searching by mutableStateOf(false); private set
+    var resolving by mutableStateOf(false); private set
     var libraryTab by mutableStateOf(LibraryTab.LIKED); private set
     var searchTarget by mutableStateOf(SearchTarget.ALL); private set
     var selectedSource by mutableStateOf<MusicSource?>(null); private set
     var query by mutableStateOf(""); private set
     var showAddFeed by mutableStateOf(false); private set
+    var backupPlatform by mutableStateOf("qq"); private set
 
-    // 内容
     var searchResults by mutableStateOf<List<Track>>(emptyList()); private set
     var localTracks by mutableStateOf<List<Track>>(emptyList()); private set
     var favorites by mutableStateOf<List<Track>>(emptyList()); private set
@@ -77,7 +81,6 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     var searchHistory by mutableStateOf<List<String>>(emptyList()); private set
     var downloadProgress by mutableStateOf<Float?>(null); private set
 
-    // 播放
     var queue by mutableStateOf<List<Track>>(emptyList()); private set
     var queueIndex by mutableStateOf(-1); private set
     var episodeQueue by mutableStateOf<List<Episode>>(emptyList()); private set
@@ -104,13 +107,20 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 viewModelScope.launch { s.state.collect { st -> isPlaying = st.playing; durationMs = st.durationMs } }
                 viewModelScope.launch { s.progress.collect { _progress.value = it } }
                 viewModelScope.launch { s.errors.collect { e -> if (!e.isNullOrBlank()) { snack = e; s.clearError() } } }
+                pending?.let { s.play(it.first, it.second); pending = null }
             }
         }
         override fun onServiceDisconnected(name: ComponentName?) { bound = false; service = null }
     }
 
     init {
-        viewModelScope.launch { settingsStore.settings.collect { _settings.value = it; speed = it.speed } }
+        viewModelScope.launch {
+            settingsStore.settings.collect {
+                _settings.value = it
+                speed = it.speed
+                backupPlatform = it.backupPlatform
+            }
+        }
         viewModelScope.launch { refreshLibrary() }
         val intent = Intent(app, PlaybackService::class.java)
         app.startService(intent)
@@ -126,6 +136,11 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         if (bound) runCatching { getApplication<Application>().unbindService(connection) }
         super.onCleared()
+    }
+
+    private fun playOrPending(item: PlayItem, urls: List<String>) {
+        val s = service
+        if (s != null) s.play(item, urls) else pending = item to urls
     }
 
     // ---- 导航 ----
@@ -155,28 +170,36 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     fun setTheme(v: ThemeMode) = viewModelScope.launch { settingsStore.setTheme(v) }
     fun setDynamic(v: Boolean) = viewModelScope.launch { settingsStore.setDynamic(v) }
     fun setReduceMotion(v: Boolean) = viewModelScope.launch { settingsStore.setReduceMotion(v) }
+    fun setThemePreset(v: ThemePreset) = viewModelScope.launch { settingsStore.setThemePreset(v) }
+    fun setCustomSeed(v: String) = viewModelScope.launch { settingsStore.setCustomSeed(v) }
+    fun setPureBlack(v: Boolean) = viewModelScope.launch { settingsStore.setPureBlack(v) }
+    fun setDisplayName(v: String) = viewModelScope.launch { settingsStore.setDisplayName(v) }
+    fun setAvatarUri(v: String) = viewModelScope.launch { settingsStore.setAvatarUri(v) }
     fun setNeteaseCookie(v: String) = viewModelScope.launch { settingsStore.setNeteaseCookie(v) }
     fun setBiliCookie(v: String) = viewModelScope.launch { settingsStore.setBiliCookie(v) }
     fun setBackupBase(v: String) = viewModelScope.launch { settingsStore.setBackupBase(v) }
+    fun setBackupPlatform(v: String) = viewModelScope.launch { settingsStore.setBackupPlatform(v) }
 
     // ---- 搜索 ----
     fun search(keyword: String = query) {
         val k = keyword.trim(); if (k.isEmpty()) return
         query = k
         viewModelScope.launch {
-            loading = true
-            library.addSearch(k); searchHistory = library.searchHistory()
-            val s = settingsStore.settings.first()
-            val results = when (searchTarget) {
-                SearchTarget.PODCAST, SearchTarget.HOST -> emptyList()
-                else -> music.search(selectedSource, k, s)
-            }
-            searchResults = results
-            if (results.isEmpty()) snack = "没有搜到内容，检查网络、换个关键词或切换音源"
-            loading = false
+            searching = true
+            try {
+                library.addSearch(k); searchHistory = library.searchHistory()
+                val s = settingsStore.settings.first()
+                val results = when (searchTarget) {
+                    SearchTarget.PODCAST, SearchTarget.HOST -> emptyList()
+                    else -> music.search(selectedSource, k, s)
+                }
+                searchResults = results
+                if (results.isEmpty()) snack = "没有搜到内容，检查网络、换个关键词或切换音源"
+            } finally { searching = false }
         }
     }
     fun clearSearchHistory() = viewModelScope.launch { library.clearSearch(); searchHistory = emptyList() }
+    fun removeSearch(word: String) = viewModelScope.launch { library.removeSearch(word); searchHistory = library.searchHistory() }
 
     // ---- 本地音乐 ----
     fun scanLocal() = viewModelScope.launch {
@@ -188,42 +211,44 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- 音乐播放 ----
     fun playTrack(track: Track, list: List<Track> = searchResults.ifEmpty { localTracks }) {
-        if (track.sample) { snack = "这是示例条目，没有真实音频；去搜索在线音源或扫描本地音乐"; return }
         viewModelScope.launch {
-            loading = true
+            resolving = true
             queue = list.ifEmpty { listOf(track) }
             queueIndex = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
             currentEpisode = null
             val s = settingsStore.settings.first()
-            var urls = music.resolveUrls(track, s)
-            if (urls.isEmpty()) urls = music.fallback(track.title, s)
+            var urls = withTimeoutOrNull(13_000) { music.resolveUrls(track, s) }.orEmpty()
+            if (urls.isEmpty()) urls = withTimeoutOrNull(13_000) { music.resolveByQuery(track.title, track.artist, s) }.orEmpty()
+            resolving = false
             if (urls.isEmpty()) {
-                snack = "取不到播放链接。版权受限或接口不可用时，切换音源或填写 Cookie 试试"
-                loading = false; return@launch
+                snack = "取不到播放链接：版权受限或接口不可用。可切换音源、填写 Cookie，或换备用平台"
+                return@launch
             }
             currentTrack = track.copy(url = urls.first())
-            service?.play(
+            playOrPending(
                 PlayItem(track.id, track.title, track.artist, track.coverUrl, track.durationMs, false),
                 urls,
             )
-            library.addRecent(track); recent = library.recent()
-            lyrics = music.lyric(track, s)
-            loading = false
+            launch {
+                library.addRecent(track); recent = library.recent()
+                lyrics = runCatching { music.lyric(track, s) }.getOrDefault("")
+            }
         }
     }
 
     fun playEpisode(episode: Episode, list: List<Episode> = episodes) {
-        if (episode.sample || episode.audioUrl.isBlank()) { snack = "这是示例单集，添加 RSS 订阅后可播放"; return }
+        val url = if (episode.audioUrl.isBlank()) "" else Http.playable(episode.audioUrl)
+        if (url.isBlank()) { snack = "这个单集没有音频地址，检查订阅源是否有效"; return }
         viewModelScope.launch {
             episodeQueue = list.ifEmpty { listOf(episode) }
             episodeIndex = episodeQueue.indexOfFirst { it.id == episode.id }.coerceAtLeast(0)
             currentTrack = null
             val start = library.progress(episode.id)
-            val url = if (podcastRepo.isDownloaded(episode)) podcastRepo.downloadedPath(episode) else episode.audioUrl
+            val playUrl = if (podcastRepo.isDownloaded(episode)) podcastRepo.downloadedPath(episode) else url
             currentEpisode = episode
-            service?.play(
+            playOrPending(
                 PlayItem(episode.id, episode.title, episode.author, episode.coverUrl, episode.durationMs, true, start),
-                listOf(url),
+                listOf(playUrl),
             )
             library.addHistory(episode); history = library.history()
         }
@@ -273,7 +298,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     // ---- 播客 ----
     fun loadEpisodes(p: Podcast) = viewModelScope.launch {
         loading = true
-        episodes = if (p.sample) SampleData.sampleEpisodes.filter { it.podcastId == p.id } else podcastRepo.episodes(p)
+        episodes = podcastRepo.episodes(p)
         loading = false
     }
     fun addFeed(url: String) = viewModelScope.launch {
@@ -294,7 +319,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         subscriptions = library.subscriptions()
     }
     fun downloadEpisode(episode: Episode) = viewModelScope.launch {
-        if (episode.sample || episode.audioUrl.isBlank()) { snack = "示例单集不能下载"; return@launch }
+        if (episode.audioUrl.isBlank()) { snack = "这个单集没有可下载的音频"; return@launch }
         downloadProgress = 0f
         val r = podcastRepo.download(episode) { downloadProgress = it }
         r.fold(

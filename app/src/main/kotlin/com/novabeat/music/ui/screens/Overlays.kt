@@ -1,6 +1,9 @@
 package com.novabeat.music.ui.screens
 
+import android.content.Intent
 import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,14 +17,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,41 +49,98 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.novabeat.music.core.model.ThemeMode
+import com.novabeat.music.core.model.ThemePreset
+import com.novabeat.music.data.remote.BackupMusicApi
+import com.novabeat.music.data.settings.UserSettings
 import com.novabeat.music.ui.NovaBeatViewModel
 import com.novabeat.music.ui.components.TrackRow
+
+private fun seedColor(hex: String): Color = runCatching {
+    val t = hex.removePrefix("#")
+    if (t.length == 6) Color((0xFF000000L or t.toLong(16)).toInt())
+    else if (t.length == 8) Color(t.toLong(16).toInt())
+    else Color(0xFF6750A4)
+}.getOrDefault(Color(0xFF6750A4))
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () -> Unit) {
     val s by vm.settings.collectAsState()
+    val context = LocalContext.current
+    val avatarLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        uri?.let {
+            runCatching { context.contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            vm.setAvatarUri(it.toString())
+        }
+    }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         LazyColumn(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             item { Text("设置", style = MaterialTheme.typography.headlineSmallEmphasized) }
+            item { GroupLabel("个人资料") }
+            item { ProfileBlock(s, onPick = { avatarLauncher.launch("image/*") }, onClear = { vm.setAvatarUri("") }) }
+            item { Field("显示名称", s.displayName, "留空则显示 NovaBeat") { vm.setDisplayName(it) } }
             item { GroupLabel("外观") }
             items(ThemeMode.entries.toList(), key = { it.name }) { mode ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(when (mode) { ThemeMode.SYSTEM -> "跟随系统"; ThemeMode.LIGHT -> "浅色"; ThemeMode.DARK -> "深色" },
                         modifier = Modifier.weight(1f))
                     RadioButton(selected = s.themeMode == mode, onClick = { vm.setTheme(mode) })
                 }
             }
-            item { SettingToggle("Android Monet 动态取色", "Android 12 及以上可用", s.dynamicColor) { vm.setDynamic(it) } }
+            item { Text("主题配色", style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp)) }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(ThemePreset.entries.toList(), key = { it.name }) { preset ->
+                        val selected = s.customSeed.isBlank() && s.themePreset == preset
+                        Column(horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.width(64.dp)
+                                .clickable(role = Role.Button) {
+                                    vm.setCustomSeed(""); vm.setThemePreset(preset)
+                                }) {
+                            Box(Modifier.size(44.dp).clip(CircleShape).background(seedColor(preset.seedHex)),
+                                contentAlignment = Alignment.Center) {
+                                if (selected) Icon(Icons.Filled.Check, contentDescription = "已选中",
+                                    tint = Color.White)
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(preset.label, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+            item { CustomSeedBlock(s) { vm.setCustomSeed(it) } }
+            item { SettingToggle("纯黑背景（深色模式）", "深色下背景与表面使用纯黑", s.pureBlack) { vm.setPureBlack(it) } }
+            item { SettingToggle("Android Monet 动态取色", "开启后主题预设与自定义色不生效", s.dynamicColor) { vm.setDynamic(it) } }
             item { SettingToggle("减弱动态效果", "非必要动画退化为即时状态", s.reduceMotion) { vm.setReduceMotion(it) } }
             item { GroupLabel("音源配置") }
             item { Field("网易云 Cookie（可选）", s.neteaseCookie, "仅保存在本机") { vm.setNeteaseCookie(it) } }
             item { Field("哔哩哔哩 SESSDATA（可选）", s.biliCookie, "提高音频码率") { vm.setBiliCookie(it) } }
             item { Field("备用音源接口地址", s.backupBase, "第三方 HTTP 接口") { vm.setBackupBase(it) } }
+            item { Text("备用音源平台", style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp)) }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(BackupMusicApi.PLATFORMS, key = { it.first }) { (code, label) ->
+                        FilterChip(selected = s.backupPlatform == code, onClick = { vm.setBackupPlatform(code) },
+                            label = { Text(label, maxLines = 1) })
+                    }
+                }
+            }
             item { Text("在线内容遵循对应平台规则；应用不提供密钥、规避付费 / DRM / 地区限制的方案。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             item { GroupLabel("关于") }
@@ -85,9 +151,59 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
                     Text("支持作者", modifier = Modifier.weight(1f))
                 }
             }
-            item { Text("NovaBeat 27.0.0 · Material 3 Expressive",
+            item { Text("NovaBeat 27.1.0 · Material 3 Expressive",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             item { Spacer(Modifier.height(24.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun ProfileBlock(s: UserSettings, onPick: () -> Unit, onClear: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center) {
+            if (s.avatarUri.isNotBlank()) {
+                AsyncImage(model = s.avatarUri, contentDescription = "当前头像",
+                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            } else {
+                Text((s.displayName.firstOrNull() ?: 'N').toString(),
+                    style = MaterialTheme.typography.headlineSmallEmphasized,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(s.displayName.ifBlank { "未设置名称" }, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+            Text("头像与名称只保存在本机", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = onPick) { Text("选择图片", maxLines = 1) }
+        TextButton(onClick = onClear) { Text("清除", maxLines = 1) }
+    }
+}
+
+@Composable
+private fun CustomSeedBlock(s: UserSettings, onApply: (String) -> Unit) {
+    var hex by remember(s.customSeed) { mutableStateOf(s.customSeed) }
+    Column(Modifier.padding(vertical = 4.dp)) {
+        Text("自定义主题色", style = MaterialTheme.typography.titleSmall)
+        Text("输入 6 位或 8 位 HEX，例如 #6750A4；切换时对语义色做 420ms 插值。",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(32.dp).clip(CircleShape).background(seedColor(hex)))
+            Spacer(Modifier.width(10.dp))
+            OutlinedTextField(value = hex, onValueChange = { hex = it },
+                placeholder = { Text("#RRGGBB") }, singleLine = true, modifier = Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                val t = hex.trim().removePrefix("#")
+                if (t.length == 6 || t.length == 8) onApply(hex.trim())
+            }) { Text("应用", maxLines = 1) }
+            TextButton(onClick = { hex = ""; onApply("") }) { Text("恢复预设", maxLines = 1) }
         }
     }
 }
@@ -110,13 +226,12 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
     var text by remember(value) { mutableStateOf(value) }
     Column(Modifier.padding(vertical = 4.dp)) {
         Text(label, style = MaterialTheme.typography.titleSmall)
-        OutlinedTextField(
-            value = text, onValueChange = { text = it; onChange(it) },
+        OutlinedTextField(value = text, onValueChange = { text = it; onChange(it) },
             placeholder = { Text(hint, style = MaterialTheme.typography.bodySmall) },
-            singleLine = true, modifier = Modifier.fillMaxWidth(),
-        )
+            singleLine = true, modifier = Modifier.fillMaxWidth())
     }
 }
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
