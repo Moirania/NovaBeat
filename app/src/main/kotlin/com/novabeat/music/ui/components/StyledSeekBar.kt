@@ -1,5 +1,9 @@
 package com.novabeat.music.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -13,11 +17,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -34,10 +38,12 @@ fun formatSpeed(v: Float): String = "%.2f".format(v).trimEnd('0').trimEnd('.') +
  * 播放进度条。CAPSULE 是 Material 3 默认 Slider；WAVE / THIN / BARS 为自绘形状。
  *
  * 三种自绘样式的几何数值（振幅、柱宽、圆角、游标粗细）是产品自定义表达，
- * 不是 M3 规范值，因此明确标注为设计决策。共同约束：
+ * 不是 M3 规范数值，因此明确标注为设计决策。共同约束：
  * - 触控区 36dp 高，拖动只更新预览，松手才 seek 一次，不每帧触发播放器；
  * - 点击任意位置直接跳转；
- * - 进度仍由外部 StateFlow 驱动，组件本身不订阅进度流。
+ * - 进度变化用短 tween 平滑跟随，不会一格一格跳；
+ * - 波浪相位只在「WAVE 样式 + 正在播放 + 未减弱动效」时由 withFrameNanos 驱动，
+ *   暂停、切到别的样式或开启减弱动效时立即停止并归零，不做空转的无限动画。
  */
 @Composable
 fun StyledSeekBar(
@@ -47,13 +53,37 @@ fun StyledSeekBar(
     onPreview: (Float) -> Unit,
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    playing: Boolean = true,
+    reduceMotion: Boolean = false,
 ) {
     val active = MaterialTheme.colorScheme.primary
     val track = MaterialTheme.colorScheme.surfaceContainerHigh
     val thumb = MaterialTheme.colorScheme.onSurfaceVariant
     var local by remember { mutableStateOf(value) }
     var dragging by remember { mutableStateOf(false) }
+    val drawn by animateFloatAsState(
+        targetValue = local,
+        animationSpec = if (reduceMotion) snap() else tween(170, easing = FastOutSlowInEasing),
+        label = "seekSmooth",
+    )
     LaunchedEffect(value) { if (!dragging) local = value }
+
+    // 波浪流动相位：按需启停，暂停即静止，不常驻无限动画。
+    val animateWave = style == SeekStyle.WAVE && playing && !reduceMotion
+    val animateBars = style == SeekStyle.BARS && playing && !reduceMotion
+    var wavePhase by remember { mutableStateOf(0f) }
+    LaunchedEffect(animateWave, animateBars) {
+        if (!animateWave && !animateBars) {
+            wavePhase = 0f
+            return@LaunchedEffect
+        }
+        while (true) {
+            withFrameNanos { t ->
+                // 0.45 圈/秒的缓慢流动，配合 LinearEasing 的时间基准，不做回弹。
+                wavePhase = (t / 1_000_000_000f * 2.9f) % (2f * PI.toFloat())
+            }
+        }
+    }
 
     if (style == SeekStyle.CAPSULE) {
         Slider(
@@ -92,7 +122,7 @@ fun StyledSeekBar(
     Canvas(base.then(modifier)) {
         val w = size.width
         val h = size.height
-        val cur = dragX?.let { (it / w * max).coerceIn(0f, max) } ?: local
+        val cur = dragX?.let { (it / w * max).coerceIn(0f, max) } ?: drawn
         val ratio = (cur / max.coerceAtLeast(1f)).coerceIn(0f, 1f)
         val x = w * ratio
         val pad = 10.dp.toPx()
@@ -107,15 +137,16 @@ fun StyledSeekBar(
                     cornerRadius = CornerRadius(h * 0.22f, h * 0.22f),
                 )
                 if (w > pad) drawCircle(thumb, radius = 3.dp.toPx(), center = Offset(w - 6.dp.toPx(), h / 2f))
-                // 已播段：正弦波浪线。
+                // 已播段：正弦波浪，相位随时间推进；振幅也有轻微呼吸。
                 val end = (x - pad).coerceAtLeast(0f)
                 if (end > 2f) {
                     val path = Path()
-                    val amp = h * 0.11f
+                    val breath = 0.9f + 0.1f * sin(wavePhase)
+                    val amp = h * 0.11f * breath
                     val period = 46.dp.toPx()
                     var px = 0f
                     while (px <= end) {
-                        val py = h / 2f + amp * sin((px / period * 2f * PI).toFloat())
+                        val py = h / 2f + amp * sin((px / period * 2f * PI.toFloat()) + wavePhase)
                         if (px == 0f) path.moveTo(px, py) else path.lineTo(px, py)
                         px += 3.dp.toPx()
                     }
@@ -141,7 +172,7 @@ fun StyledSeekBar(
                 var n = 0
                 while (bx < w) {
                     val on = bx <= x
-                    val swing = 0.45f + 0.55f * kotlin.math.abs(sin(n * 0.7f))
+                    val swing = 0.45f + 0.55f * kotlin.math.abs(sin(n * 0.7f + wavePhase * 0.5f))
                     val bh = h * (if (on) 0.26f + 0.50f * swing else 0.20f)
                     drawLine(
                         if (on) active else track,

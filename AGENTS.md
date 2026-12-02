@@ -61,7 +61,9 @@ NovaBeat 为音乐与播客融合的 Android 应用，从零重写，使用 Mate
 - 播放页必须提供并排 / 分开两种歌词布局；歌词滚动用 `animateScrollBy` + `tween(userSetting)`，速度由用户设置，不得写死。
 - 倍速显示禁止用 `%.2g`（有效数字会把 1.25 舍成 1.3）；统一走 `formatSpeed()` 去尾零，下拉选项与按钮共用同一函数。
 - 逐行拉丁音译是「中文汉字 → ICU Han-Latin 拼音、日文假名 → 修订 Hepburn 罗马字、TTML 音译轨优先」，输出全大写词间空格；**禁止把歌词原文当成音译再显示一遍**（27.6 的重复小字 bug 就是这样来的）。汉字拼音取 Unihan 普通话读音，不是日语训读，日文汉字读音只能来自 TTML 注音轨或用户手写。
+- 播放页顶栏必须用 `Box` 让标题**绝对居中**（导航图标 CenterStart、动作组 CenterEnd），禁止用「左 1 图标 + 右 2 图标 + 两个 weight(1f)」——左右不等宽会把标题推离屏幕中轴，导致下方 chip 组怎么摆都看着不对齐。分开模式的「封面 / 歌词」chip 组作为整体 `Alignment.Center`，与标题共用同一条中轴；不靠左，也不拆到两端。
 - 进度条外观（胶囊 / 波浪 / 细线 / 波形柱）是产品自定义表达，几何数值必须标注为设计决策（非 M3 规范值）；所有样式都只在松手时 seek 一次，禁止每帧触发播放器。
+- 波浪不是静态图形：相位由 `withFrameNanos` 驱动，且**只在 WAVE 样式 + 正在播放 + 未减弱动效时运行**；暂停、切样式、减弱动效立即停止并归零，禁止常驻 `rememberInfiniteTransition` 空转。进度变化用短 tween 平滑跟随，样式切换用 AnimatedContent 淡入淡出，减弱动效下退化为即时状态。
 - 自定义音源：应用**不内置**任何未经验证的第三方接口。地址、字段映射、数组路径与 Referer 全部来自用户导入的配置 JSON；请求由本机直接发出。导入本机音频必须 `takePersistableUriPermission`，并把 `content://` 存进 Room，不能只依赖一次性授权。
 - 歌词显示层必须以 `LyricSegment` / `LyricLine` 的音节结构为准，禁止退回「整行 String」。解析统一走 `LyricParser`：LRC、增强 LRC 词级时间戳、TTML（`<p begin/end>`、`<span begin/end>`、`tts:ruby` 四层 container/base/textContainer/text、`itunes:key` 翻译轨与音译轨）都要支持。
 - 振假名按 JLREQ 单字行间注规则排版：注文在基文上方居中、单元宽取 max(基文, 注文)、注文不跨相邻基字、只能在单元之间折行；`RubyText` 用自定义 `Layout` 实现，不得用普通 FlowRow 冒充。

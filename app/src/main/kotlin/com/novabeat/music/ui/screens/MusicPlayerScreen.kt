@@ -207,27 +207,35 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 6.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.Filled.ExpandMore, contentDescription = "收起播放页") }
-                Spacer(Modifier.weight(1f))
-                Text("正在播放", style = MaterialTheme.typography.labelLargeEmphasized)
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = { track?.let { vm.shareTrack(it) } }) {
-                    Icon(Icons.Filled.Share, contentDescription = "分享歌曲")
+            // 顶栏用 Box 让标题绝对居中。旧写法是「左 1 图标 + 右 2 图标 + 两个 weight(1f)」，
+            // 左右图标不等宽会把标题推到 W/2 - 24dp，chip 组却在 W/2，于是看着永远差一截。
+            Box(Modifier.fillMaxWidth().height(48.dp)) {
+                IconButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterStart)) {
+                    Icon(Icons.Filled.ExpandMore, contentDescription = "收起播放页")
                 }
-                IconButton(onClick = { vm.toggleQueue() }) {
-                    Icon(Icons.Filled.QueueMusic, contentDescription = "播放队列")
+                Text("正在播放", style = MaterialTheme.typography.labelLargeEmphasized,
+                    modifier = Modifier.align(Alignment.Center))
+                Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { track?.let { vm.shareTrack(it) } }) {
+                        Icon(Icons.Filled.Share, contentDescription = "分享歌曲")
+                    }
+                    IconButton(onClick = { vm.toggleQueue() }) {
+                        Icon(Icons.Filled.QueueMusic, contentDescription = "播放队列")
+                    }
                 }
             }
 
             if (separate) {
-                // 与顶栏共用外层 20dp 内容边界：左边缘落在顶栏同一条竖线上，不再居中散排。
-                Row(Modifier.fillMaxWidth().padding(vertical = gap * 0.5f),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.Start)) {
-                    FilterChip(selected = !separatePane, onClick = { separatePane = false },
-                        label = { Text("封面") })
-                    FilterChip(selected = separatePane, onClick = { separatePane = true },
-                        label = { Text("歌词") })
+                // chip 组作为整体居中，与顶栏「正在播放」共用同一条屏幕中轴；
+                // 不是靠左，也不是把两个 chip 拆到屏幕两端破坏分组语义。
+                Box(Modifier.fillMaxWidth().padding(vertical = gap * 0.5f),
+                    contentAlignment = Alignment.Center) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FilterChip(selected = !separatePane, onClick = { separatePane = false },
+                            label = { Text("封面") })
+                        FilterChip(selected = separatePane, onClick = { separatePane = true },
+                            label = { Text("歌词") })
+                    }
                 }
             }
 
@@ -297,14 +305,27 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
             }
             Spacer(Modifier.height(gap * 0.6f))
 
-            StyledSeekBar(
-                value = preview ?: pos.toFloat(),
-                max = duration.coerceAtLeast(1L).toFloat(),
-                style = settings.seekStyle,
-                onPreview = { preview = it },
-                onSeek = { vm.seekTo(it.toLong()); preview = null },
-                modifier = Modifier.fillMaxWidth(),
-            )
+            // 换样式时做淡入淡出过渡；减弱动效下退化为即时替换。
+            AnimatedContent(
+                targetState = settings.seekStyle,
+                transitionSpec = {
+                    if (settings.reduceMotion)
+                        fadeIn(tween<Float>(0)) togetherWith fadeOut(tween<Float>(0))
+                    else fadeIn(tween<Float>(220)) togetherWith fadeOut(tween<Float>(220))
+                },
+                label = "seekStyle",
+            ) { st ->
+                StyledSeekBar(
+                    value = preview ?: pos.toFloat(),
+                    max = duration.coerceAtLeast(1L).toFloat(),
+                    style = st,
+                    onPreview = { preview = it },
+                    onSeek = { vm.seekTo(it.toLong()); preview = null },
+                    modifier = Modifier.fillMaxWidth(),
+                    playing = vm.isPlaying,
+                    reduceMotion = settings.reduceMotion,
+                )
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(((preview ?: pos.toFloat()).toLong()).asClock(), style = MaterialTheme.typography.labelSmall)
                 Text(duration.asClock(), style = MaterialTheme.typography.labelSmall)
