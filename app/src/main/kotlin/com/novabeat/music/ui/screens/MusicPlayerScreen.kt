@@ -11,6 +11,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -133,7 +135,7 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
             val delta = info.offset - viewport * 0.36f
             if (abs(delta) > 4f) {
                 if (scrollMs <= 0) listState.scrollBy(delta)
-                else listState.animateScrollBy(delta, tween(scrollMs))
+                else listState.animateScrollBy(delta, tween<Float>(scrollMs))
             }
         }
     }

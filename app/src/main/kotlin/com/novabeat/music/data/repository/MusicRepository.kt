@@ -97,7 +97,7 @@ class MusicRepository(
         }
     }
 
-    /** 只把音频后缀或 audio/* MIME 计入结果；SAF 目录里常有封面与 nfo，不能混进曲库。 */
+    /** 只把音频后缀或 audio 类 MIME 计入结果；SAF 目录里常有封面与 nfo，不能混进曲库。 */
     private fun isAudio(mime: String, name: String): Boolean {
         if (mime.startsWith("audio/")) return true
         val ext = name.substringAfterLast('.', "").lowercase()
