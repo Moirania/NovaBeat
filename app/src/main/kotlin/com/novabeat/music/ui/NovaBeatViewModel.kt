@@ -30,7 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlin.random.random
+import kotlin.random.Random
 import kotlinx.coroutines.launch
 
 class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
@@ -234,7 +234,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         if (currentEpisode != null && episodeQueue.isNotEmpty()) {
             val i = (episodeIndex + 1) % episodeQueue.size; episodeIndex = i; playEpisode(episodeQueue[i], episodeQueue)
         } else if (queue.isNotEmpty()) {
-            val i = if (shuffle) (0 until queue.size).random() else (queueIndex + 1) % queue.size
+            val i = if (shuffle) Random.nextInt(queue.size) else (queueIndex + 1) % queue.size
             queueIndex = i; playTrack(queue[i], queue)
         }
     }
@@ -247,7 +247,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     }
     private fun onEnded() {
         when (repeat) {
-            RepeatMode.ONE -> service?.seekTo(0); service?.togglePlayPause()
+            RepeatMode.ONE -> { service?.seekTo(0); service?.togglePlayPause() }
             RepeatMode.OFF -> if ((currentEpisode?.let { episodeIndex } ?: queueIndex) < ((currentEpisode?.let { episodeQueue.size } ?: queue.size) - 1)) next()
             RepeatMode.ALL -> next()
         }

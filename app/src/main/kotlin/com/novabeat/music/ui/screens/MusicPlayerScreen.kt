@@ -65,7 +65,7 @@ import com.novabeat.music.ui.theme.HeroShape
 
 /** 简易 LRC 解析：[mm:ss.xx] 文本。 */
 private fun parseLrc(lrc: String): List<Pair<Long, String>> = lrc.lines().mapNotNull { line ->
-    val m = Regex("\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\](.*)").find(line) ?: return@mapNotNull null
+    val m = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\](.*)""").find(line) ?: return@mapNotNull null
     val min = m.groupValues[1].toLongOrNull() ?: return@mapNotNull null
     val sec = m.groupValues[2].toLongOrNull() ?: return@mapNotNull null
     val frac = m.groupValues[3].padEnd(3, '0').take(3).toLongOrNull() ?: 0L

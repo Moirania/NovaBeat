@@ -58,7 +58,7 @@ class MusicRepository(
     }
 
     suspend fun fallback(title: String, s: UserSettings): List<String> = withContext(Dispatchers.IO) {
-        val clean = title.replace(Regex("\s*[\[(（][^\])）]*[\])）]\s*"), " ").trim()
+        val clean = title.substringBefore("(").substringBefore("（").substringBefore("[").trim()
         listOfNotNull(backup.resolve(clean, 1, "qq", s.backupBase).takeIf { it.isNotBlank() })
     }
 
