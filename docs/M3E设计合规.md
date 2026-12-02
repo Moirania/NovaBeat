@@ -4,7 +4,7 @@
 
 ## 主题
 
-`MaterialExpressiveTheme` 配 `MotionScheme.expressive()`。颜色方案为 48 个语义角色，种子色 #6750A4，浅色与深色各一套，Android 12 以上用 `dynamicLightColorScheme` 与 `dynamicDarkColorScheme` 接管 Monet 动态取色。强调色板用淡紫 #EADDFF、粉 #F3D9E8、浅蓝 #D3E4FD 作为 tertiary 与分类容器变体。屏幕只引用 `MaterialTheme.colorScheme` 的角色，不直接写死色值。
+`MaterialExpressiveTheme` 配 `MotionScheme.expressive()`。颜色方案为 48 个语义角色，种子色 #6750A4，浅色与深色各一套，Android 12 以上用 `dynamicLightColorScheme` 与 `dynamicDarkColorScheme` 接管 Monet 动态取色。强调色板用淡紫 #EADDFF、粉 #F3D9E8、浅蓝 #D3E4FD 作为 tertiary 与分类容器变体。屏幕只引用 `MaterialTheme.colorScheme` 的角色，不直接写死色值。27.1.0 另提供十套预设与自定义 HEX 种子色：由 HSL 派生成对角色，切换明暗、换预设、改种子色时对主要角色做 420ms 插值，减弱动效时退化为即时切换。Monet 开启时预设与自定义色不参与。纯黑模式只作用于深色背景与表面。
 
 形状为八档：4、8、12、16、20、28、32、48 dp。表达性容器取 32dp 大圆角，普通卡片取 20dp，迷你播放器与搜索框用胶囊。嵌套容器按 inner = outer − padding 处理。
 
@@ -14,7 +14,7 @@
 
 空间变化读 `MaterialTheme.motionScheme.fastSpatialSpec`，表达性方案默认空间弹簧为 damping 0.8、stiffness 380，快速为 0.6、800，慢速为 0.8、200。颜色与透明度用 effects 弹簧，恒为 damping 1.0 无过冲。系统开启移除动画时由 MotionScheme 自动退化，不另写分支。
 
-已实现：迷你播放器展开为纵向容器转场；播放与暂停按钮形状 morph；封面按曲目 id 淡入淡出；歌词当前行强调并自动滚动；底部导航切换淡入淡出；卡片点击反馈沿用组件默认 ripple；进度条拖动时本地预览、松手才 seek。章节与共享元素过渡以容器转场替代，未使用实验性 API。
+已实现：加载指示用形状 round morph 加匀速旋转，内部三条音波按相位起伏，系统「移除动画」开启时静态化；迷你播放器展开为纵向容器转场；播放与暂停按钮形状 morph；封面按曲目 id 淡入淡出；歌词当前行强调并自动滚动；底部导航切换淡入淡出；卡片点击反馈沿用组件默认 ripple；进度条拖动时本地预览、松手才 seek。章节与共享元素过渡以容器转场替代，未使用实验性 API。
 
 ## 组件语义
 
@@ -32,7 +32,7 @@
 
 ## 无障碍与自适应
 
-48dp 最小触控区、可点击图标的可访问名称、成对颜色角色、sp 字号、加载与空与错误与下载中状态、状态不单靠颜色表达、减弱动效开关。宽度小于 600dp 用底部导航，600dp 以上用 NavigationRail 并把迷你播放器移到内容区底部。该断点为设计决策，非 M3 规范值。
+48dp 最小触控区、可点击图标的可访问名称、成对颜色角色、sp 字号、加载与空与错误与下载中状态、状态不单靠颜色表达、减弱动效开关。筛选 chips 全部改横向滚动，窄屏缩小字号与卡片宽度，避免文字被挤成竖排。宽度小于 600dp 用底部导航，600dp 以上用 NavigationRail 并把迷你播放器移到内容区底部。该断点为设计决策，非 M3 规范值。
 
 ## 表达策略
 
