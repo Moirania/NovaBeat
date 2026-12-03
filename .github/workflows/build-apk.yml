@@ -70,6 +70,20 @@ jobs:
           if-no-files-found: warn
 
 
+      - name: Publish build log to branch
+        if: always()
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan ci-log
+          git rm -rf --cached . > /dev/null 2>&1 || true
+          cp build-output.log ./build-output.log
+          cp ci-errors.txt ./ci-errors.txt
+          git add -f build-output.log ci-errors.txt
+          git commit -q -m "ci: build log"
+          git push -f origin ci-log
+
       - name: Upload APK artifact
         if: always()
         uses: actions/upload-artifact@v4
