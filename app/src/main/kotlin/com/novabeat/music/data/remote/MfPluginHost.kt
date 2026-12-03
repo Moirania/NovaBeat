@@ -7,6 +7,7 @@ import android.os.Looper
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.content.Context
 import com.novabeat.music.core.log.AppLog
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +41,7 @@ import javax.crypto.spec.SecretKeySpec
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 class MfPluginHost private constructor(private val app: Application) {
 
+    private val prefs by lazy { app.getSharedPreferences("mf_user_vars", Context.MODE_PRIVATE) }
     private val main = Handler(Looper.getMainLooper())
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sessions = LinkedHashMap<String, Session>()
@@ -48,6 +50,7 @@ class MfPluginHost private constructor(private val app: Application) {
             .getOrDefault("")
     }
     @Volatile var lastError: String? = null; private set
+    @Volatile var lastSelfCheck: String = ""; private set
 
     private inner class Session(val id: String) {
         var webView: WebView? = null
@@ -73,10 +76,23 @@ class MfPluginHost private constructor(private val app: Application) {
                 AppLog.d("MF", message.take(300))
             }
 
+            /** 插件用户变量（WebDAV / Navidrome 等需要服务器地址），由设置面板写入。 */
+            @JavascriptInterface fun vars(): String =
+                prefs.getString("vars", "{}") ?: "{}"
+            @JavascriptInterface fun setVars(json: String) {
+                prefs.edit().putString("vars", json.take(20_000)).apply()
+                AppLog.d("MF", "插件更新用户变量 ${json.length} 字符")
+            }
+            @JavascriptInterface fun selfcheck(json: String) {
+                lastSelfCheck = json
+                AppLog.i("MF.SELFCHECK", json.take(400))
+            }
+
             @JavascriptInterface fun http(httpId: String, url: String, optionsJson: String) {
                 io.launch {
                     val host = runCatching { java.net.URI(url).host }.getOrNull().orEmpty()
-                    AppLog.d("MF.HTTP", "请求 $host ${url.take(120)}")
+                    // 只记路径，不记 query：插件可能把 token / 密码放在 URL 参数里。
+                    AppLog.d("MF.HTTP", "请求 $host ${url.substringBefore('?').take(120)}")
                     val (err, respJson, body) = httpOnce(url, optionsJson)
                     AppLog.d("MF.HTTP", "响应 $host ${if (err == null) "OK ${body.length}B" else err}")
                     main.post {
@@ -119,11 +135,12 @@ class MfPluginHost private constructor(private val app: Application) {
             val o = runCatching { JSONObject(optionsJson) }.getOrDefault(JSONObject())
             val method = o.optString("method", "GET").uppercase()
             val timeout = o.optInt("timeout", 10_000).coerceIn(2_000, 30_000)
+            val rawStatus = o.optBoolean("rawStatus", false)
             conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = method
                 connectTimeout = timeout
                 readTimeout = timeout
-                setRequestProperty("User-Agent", Http.UA)
+                setRequestProperty("User-Agent", MfFetch.BROWSER_UA)
                 setRequestProperty("Accept", "*/*")
                 val h = o.optJSONObject("headers")
                 if (h != null) { val it = h.keys(); while (it.hasNext()) { val k = it.next(); setRequestProperty(k, h.optString(k)) } }
@@ -139,7 +156,9 @@ class MfPluginHost private constructor(private val app: Application) {
             val headers = JSONObject()
             conn.headerFields.forEach { (k, v) -> if (!k.isNullOrBlank()) headers.put(k, v?.joinToString(", ").orEmpty()) }
             val resp = JSONObject().put("statusCode", code).put("headers", headers).put("body", body)
-            Triple(if (code !in 200..299) "HTTP $code" else null, resp.toString(), body)
+            // rawStatus：XHR / fetch 桥需要把 4xx/5xx 当正常响应（带 body）交给插件，
+            // 由插件自己判断；axios 语义仍按非 2xx reject。
+            Triple(if (!rawStatus && code !in 200..299) "HTTP $code" else null, resp.toString(), body)
         } catch (e: Exception) {
             Triple(e.message?.take(200) ?: "网络请求失败", "{}", "")
         } finally { conn?.disconnect() }
@@ -169,11 +188,13 @@ class MfPluginHost private constructor(private val app: Application) {
             }
             s.webView = wv
             sessions[pluginId] = s
-            // 最多保留 8 个会话：索引里有 12 个插件，太少会每次搜索都重新装载 WebView。
-            while (sessions.size > 8) {
-                val oldest = sessions.keys.first()
-                val old = sessions.remove(oldest)
-                main.post { old?.webView?.let { runCatching { it.destroy() } } }
+            // 索引里有 12 个插件；上限太小会让 search 期间会话被销毁重建（日志里的 cancelled）。
+            // 移除时跳过还有未完成调用的会话，避免把正在搜的插件掐断。
+            while (sessions.size > 16) {
+                val victim = sessions.entries.firstOrNull { it.key != pluginId && it.value.pending.isEmpty() }
+                    ?: break
+                sessions.remove(victim.key)
+                main.post { victim.value.webView?.let { runCatching { it.destroy() } } }
             }
             wv.loadDataWithBaseURL("https://music.163.com/", HOST_HTML, "text/html", "utf-8", null)
         }
@@ -183,7 +204,8 @@ class MfPluginHost private constructor(private val app: Application) {
         // 分开注入时脚本顶层的 const/let 不会进入第二次调用的全局词法环境，
         // 而且三次异步调用之间存在时序竞争，会导致 module.exports 读不到。
         val combined = runtimeJs + "\n;\ntry {\n" + script +
-            "\n} catch (e) { globalThis.__mfErrors.push(String(e && (e.message || e))); }\n;__mfMeta();"
+            "\n} catch (e) { globalThis.__mfErrors.push(String(e && (e.message || e))); }" +
+            "\n;__mfHost.selfcheck(__mfSelfCheck());\n;__mfMeta();"
         AppLog.i("MF", "装载插件 $pluginId，脚本 ${script.length} 字符")
         withContext(Dispatchers.Main) {
             s.webView?.evaluateJavascript(combined, null)

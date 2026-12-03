@@ -339,12 +339,69 @@
         return axiosRequest(Object.assign({}, b, c, { url: (b.baseURL || '') + u, data: m === 'post' || m === 'put' ? d : undefined, method: m }));
       };
     });
+    inst.request = function (c) { return axiosRequest(Object.assign({}, b, c || {})); };
+    inst.default = inst;
+    inst.__esModule = true;
+    inst.getUri = axios.getUri;
+    inst.CancelToken = axios.CancelToken;
+    inst.isCancel = axios.isCancel;
+    inst.all = axios.all;
+    inst.spread = axios.spread;
     inst.defaults = b;
-    inst.interceptors = { request: { use: function () {} }, response: { use: function () {} } };
+    inst.interceptors = {
+      request: { use: function () { return 0; }, eject: function () {} },
+      response: { use: function () { return 0; }, eject: function () {} },
+    };
     return inst;
   };
   axios.defaults = { timeout: 10000, headers: {} };
   axios.interceptors = { request: { use: function () {} }, response: { use: function () {} } };
+
+  /* TypeScript / webpack 打包的插件会以 axios_1.default、__importDefault(require('axios'))
+     或 __importStar 取默认导出。让同一个可调用函数同时满足三种形态，
+     否则会报 "axios_1.default is not a function" / "reading 'get' of undefined"。 */
+  axios.default = axios;
+  axios.__esModule = true;
+  axios.AxiosError = function (message, code, config, request, response) {
+    this.name = 'AxiosError'; this.message = message || ''; this.code = code || '';
+    this.config = config || {}; this.request = request; this.response = response;
+    this.isAxiosError = true;
+  };
+  axios.AxiosError.prototype = Object.create(Error.prototype);
+  axios.CancelToken = function () {
+    var self = this;
+    this.promise = new Promise(function (res) { self._res = res; });
+    this.reason = undefined;
+    this.throwIfRequested = function () { if (this.reason) throw this.reason; };
+  };
+  axios.CancelToken.source = function () {
+    var t = new axios.CancelToken();
+    return { token: t, cancel: function (m) {
+      if (t.reason) return;
+      t.reason = { message: m || 'canceled', __CANCEL__: true };
+      try { t._res(t.reason); } catch (e) {}
+    } };
+  };
+  axios.isCancel = function (e) { return !!(e && e.__CANCEL__); };
+  axios.all = function (arr) { return Promise.all(arr); };
+  axios.spread = function (cb) { return function (arr) { return cb.apply(null, arr || []); }; };
+  axios.getUri = function (cfg) {
+    var c = cfg || {}, u = String(c.url || '');
+    if (c.params && Object.keys(c.params).length)
+      u += (u.indexOf('?') < 0 ? '?' : '&') + qs.stringify(c.params);
+    return u;
+  };
+  ['head','options','patch'].forEach(function (m) {
+    axios[m] = function (u, d, c) {
+      if (m !== 'patch' && d && typeof d === 'object' && !Array.isArray(d) && c === undefined) { c = d; d = undefined; }
+      return axiosRequest(Object.assign({}, c, { url: u, data: d, method: m }));
+    };
+  });
+  axios.Axios = function (defaults) {
+    var i = axios.create(defaults);
+    i.default = i; i.__esModule = true;
+    return i;
+  };
 
   /* ---------- CommonJS require ---------- */
   var packages = {
@@ -353,6 +410,8 @@
   };
   function require(name) {
     var key = String(name).replace(/.*\//, '');
+    // 打包产物可能 require("axios/lib/core/Axios") 之类的子路径，一律回落到主对象。
+    if (/^axios(\/|$)/i.test(String(name))) return axios;
     if (packages[key]) return packages[key];
     if (key === 'url') return { URL: URL, URLSearchParams: URLSearchParams };
     if (packages[name]) return packages[name];
@@ -378,12 +437,165 @@
       if (orig) try { orig.apply(console, arguments); } catch (e) {}
     };
   });
-  globalThis.env = { appVersion: '26.5.20', os: 'android', lang: 'zh-CN', userVariables: {} };
+  /* ---------- MusicFree env：用户变量（WebDAV / Navidrome 等需要） ---------- */
+  var userVarsCache = null;
+  globalThis.env = {
+    appVersion: '26.5.20', os: 'android', lang: 'zh-CN', userVariables: {},
+    getUserVariables: function () {
+      if (!userVarsCache) {
+        try { userVarsCache = JSON.parse(__mfHost.vars() || '{}') || {}; }
+        catch (e) { userVarsCache = {}; }
+      }
+      return userVarsCache;
+    },
+    setUserVariables: function (o) {
+      userVarsCache = o || {};
+      try { __mfHost.setVars(JSON.stringify(userVarsCache)); } catch (e) {}
+    },
+    getConfig: function (k) { return globalThis.env.getUserVariables()[k]; },
+    setConfig: function (k, v) {
+      var o = globalThis.env.getUserVariables(); o[k] = v;
+      globalThis.env.setUserVariables(o);
+    },
+  };
   globalThis.process = { env: {}, platform: 'android', version: '1.0.0' };
   globalThis.setTimeout = setTimeout;
   globalThis.clearTimeout = clearTimeout;
   globalThis.setInterval = setInterval;
   globalThis.clearInterval = clearInterval;
+
+  /* ---------- XHR 桥：插件自带浏览器版 axios 时也能发请求，且不受 CORS 限制 ---------- */
+  function BridgeXHR() {
+    this.readyState = 0; this.status = 0; this.statusText = '';
+    this.responseText = ''; this.response = ''; this.responseURL = '';
+    this.responseType = ''; this.timeout = 0; this.withCredentials = false;
+    this._reqHeaders = {}; this._respHeaders = {}; this._aborted = false;
+    this.onreadystatechange = null; this.onload = null; this.onerror = null;
+    this.onloadend = null; this.ontimeout = null; this.onprogress = null;
+    this.onabort = null; this.onloadstart = null;
+  }
+  BridgeXHR.UNSENT = 0; BridgeXHR.OPENED = 1; BridgeXHR.HEADERS_RECEIVED = 2;
+  BridgeXHR.LOADING = 3; BridgeXHR.DONE = 4;
+  BridgeXHR.prototype._fire = function (name) {
+    var f = this['on' + name];
+    try { if (typeof f === 'function') f.call(this); }
+    catch (e) { try { __mfHost.log('xhr ' + name + ': ' + e); } catch (e2) {} }
+  };
+  BridgeXHR.prototype.open = function (method, url, async) {
+    this._method = String(method || 'GET').toUpperCase();
+    this._url = String(url); this.responseURL = this._url;
+    this._async = async !== false;
+    this.readyState = 1; this.status = 0;
+    this._fire('loadstart'); this._fire('readystatechange');
+  };
+  BridgeXHR.prototype.setRequestHeader = function (k, v) { this._reqHeaders[k] = String(v); };
+  BridgeXHR.prototype.getAllResponseHeaders = function () {
+    return Object.keys(this._respHeaders || {}).map(function (k) {
+      return k + ': ' + this._respHeaders[k];
+    }, this).join('\r\n');
+  };
+  BridgeXHR.prototype.getResponseHeader = function (k) {
+    var lk = String(k).toLowerCase(), h = this._respHeaders || {};
+    for (var n in h) if (n.toLowerCase() === lk) return h[n];
+    return null;
+  };
+  BridgeXHR.prototype.overrideMimeType = function () {};
+  BridgeXHR.prototype.abort = function () {
+    this._aborted = true; this.readyState = 4;
+    this._fire('abort'); this._fire('loadend');
+  };
+  BridgeXHR.prototype.send = function (body) {
+    var self = this;
+    if (!this._url) return;
+    var b = null;
+    if (body != null) {
+      if (typeof body === 'string') b = body;
+      else { try { b = JSON.stringify(body); } catch (e) { b = String(body); } }
+    }
+    var id = 'x' + String(++httpSeq);
+    httpCbs[id] = function (err, resp, text) {
+      if (self._aborted) return;
+      var code = (resp && resp.statusCode) || (err ? 0 : 200);
+      self.status = code; self.statusText = String(code);
+      self._respHeaders = (resp && resp.headers) || {};
+      self.responseText = text || '';
+      if (self.responseType === 'json') {
+        try { self.response = JSON.parse(text || 'null'); } catch (e) { self.response = null; }
+      } else self.response = self.responseText;
+      self.readyState = 4;
+      self._fire('readystatechange');
+      if (err && !code) self._fire('error'); else self._fire('load');
+      self._fire('loadend');
+    };
+    __mfHost.http(id, this._url, JSON.stringify({
+      method: this._method, headers: this._reqHeaders, body: b,
+      timeout: this.timeout || 10000, rawStatus: true,
+    }));
+  };
+  globalThis.XMLHttpRequest = BridgeXHR;
+
+  /* ---------- fetch 桥 ---------- */
+  globalThis.fetch = function (input, init) {
+    var url = typeof input === 'string' ? input : (input && input.url) || String(input);
+    var o = init || {};
+    if (input && typeof input === 'object' && typeof input.method === 'string' && !o.method) o.method = input.method;
+    var headers = {};
+    if (o.headers) {
+      if (typeof o.headers.forEach === 'function') o.headers.forEach(function (v, k) { headers[k] = v; });
+      else Object.keys(o.headers).forEach(function (k) { headers[k] = o.headers[k]; });
+    } else if (input && typeof input === 'object' && input.headers) {
+      var ih = input.headers;
+      if (typeof ih.forEach === 'function') ih.forEach(function (v, k) { headers[k] = v; });
+      else Object.keys(ih).forEach(function (k) { headers[k] = ih[k]; });
+    }
+    var b = o.body;
+    if (b != null && typeof b !== 'string') { try { b = JSON.stringify(b); } catch (e) { b = String(b); } }
+    return new Promise(function (resolve, reject) {
+      var id = 'f' + String(++httpSeq);
+      httpCbs[id] = function (err, resp, text) {
+        if (err && !(resp && resp.statusCode)) { reject(new TypeError(err)); return; }
+        var code = (resp && resp.statusCode) || 200, h = (resp && resp.headers) || {};
+        var bodyText = text || '';
+        var hdrs = {
+          get: function (k) { var lk = String(k).toLowerCase(); for (var n in h) if (n.toLowerCase() === lk) return h[n]; return null; },
+          has: function (k) { return this.get(k) !== null; },
+          forEach: function (fn) { Object.keys(h).forEach(function (n) { fn(h[n], n); }); },
+          entries: function () { return Object.keys(h).map(function (n) { return [n, h[n]]; }); },
+        };
+        resolve({
+          ok: code >= 200 && code < 300, status: code, statusText: String(code),
+          url: url, redirected: false, type: 'basic', bodyUsed: false, headers: hdrs,
+          text: function () { return Promise.resolve(bodyText); },
+          json: function () { try { return Promise.resolve(JSON.parse(bodyText)); } catch (e) { return Promise.reject(e); } },
+          arrayBuffer: function () {
+            var a = new Uint8Array(bodyText.length);
+            for (var i = 0; i < bodyText.length; i++) a[i] = bodyText.charCodeAt(i) & 255;
+            return Promise.resolve(a.buffer);
+          },
+          blob: function () { return Promise.resolve(new Blob([bodyText])); },
+          clone: function () { return globalThis.fetch(input, init); },
+        });
+      };
+      __mfHost.http(id, url, JSON.stringify({
+        method: String(o.method || 'GET').toUpperCase(), headers: headers, body: b,
+        timeout: o.timeout || 10000, rawStatus: true,
+      }));
+    });
+  };
+
+  /* ---------- 运行时自检：连接测试与日志里能看到桥是否齐全 ---------- */
+  globalThis.__mfSelfCheck = function () {
+    return JSON.stringify({
+      axiosCallable: typeof axios === 'function',
+      axiosDefault: typeof axios.default === 'function',
+      axiosGet: typeof axios.get === 'function',
+      axiosRequest: typeof axios.request === 'function',
+      axiosCreateRequest: typeof axios.create().request === 'function',
+      xhrBridged: globalThis.XMLHttpRequest === BridgeXHR,
+      fetchBridged: typeof globalThis.fetch === 'function',
+      userVars: typeof globalThis.env.getUserVariables === 'function',
+    });
+  };
 
   /* ---------- 宿主与插件之间的调用 ---------- */
   globalThis.__mfHttpCb = function (id, err, respJson, body) {

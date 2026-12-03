@@ -1,10 +1,10 @@
 package com.novabeat.music.ui
 
 import android.app.Application
+import android.content.Context
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -140,6 +140,28 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     /** 连接测试的逐项结果；不依赖 Snackbar，直接显示在设置面板里。 */
     var mfTest by mutableStateOf(MfTestState.IDLE); private set
     fun dismissMfTest() { mfTest = MfTestState.IDLE }
+    /** WebDAV / Navidrome 等插件需要的用户变量（每行 key=value）。 */
+    var mfUserVars by mutableStateOf(""); private set
+    fun loadMfUserVars() {
+        val raw = getApplication<Application>().getSharedPreferences("mf_user_vars", Context.MODE_PRIVATE)
+            .getString("vars", "{}").orEmpty()
+        mfUserVars = runCatching {
+            val o = JSONObject(raw)
+            o.keys().asSequence().map { k -> "$k=${o.optString(k)}" }.joinToString("\n")
+        }.getOrDefault("")
+    }
+    fun saveMfUserVars(text: String) {
+        val o = JSONObject()
+        text.lines().map { it.trim() }.filter { it.isNotBlank() && !it.startsWith("#") }.forEach { line ->
+            val i = line.indexOf('=')
+            if (i > 0) o.put(line.substring(0, i).trim(), line.substring(i + 1).trim())
+        }
+        getApplication<Application>().getSharedPreferences("mf_user_vars", Context.MODE_PRIVATE)
+            .edit().putString("vars", o.toString()).apply()
+        mfUserVars = text
+        AppLog.i("MF", "已保存 ${o.length()} 个插件用户变量")
+        snack = "已保存 ${o.length()} 个用户变量；重新搜索即可生效"
+    }
     /** 冷启动自动推荐：进入首页就有一批带直链、点开即播的曲目，不需要手动搜索。 */
     var recommendations by mutableStateOf<List<Track>>(emptyList()); private set
     var recommendLoading by mutableStateOf(false); private set
@@ -211,6 +233,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             mfPlugins = mfStore.all()
+            loadMfUserVars()
             // 旧版导入的插件记录可能 methods 为空（当时导出探测不全），启动时重新装载补全，
             // 否则这些插件会被当成「没装好」，表现就是导入成功却搜不到歌。
             refreshMfPlugins()
@@ -416,6 +439,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             mfTest = MfTestState(running = true, lines = lines.toList(), stage = text)
         }
         AppLog.i("MF.TEST", "=== 连接测试开始 ===")
+        lines += "运行时自检：" + (mfHost.lastSelfCheck.ifBlank { "尚未装载插件" })
         val url = mfSubUrl.filter { !it.isWhitespace() }
         if (!url.startsWith("http")) { add(false, "订阅地址不是 http(s)"); mfTest = MfTestState(false, lines); return@launch }
 
@@ -916,15 +940,21 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                             else emptyList()
                             (declared + plugin + builtIn).distinctBy { it.id }
                         }
-                        MusicSource.MUSICFREE -> runCatching { mfApi.search(k) }.getOrDefault(emptyList())
+                        MusicSource.MUSICFREE -> {
+                            val plugin = runCatching { mfApi.search(k) }.getOrDefault(emptyList())
+                            // 插件整体不可用时，不让用户面对空列表：用内置音源补一批可播曲目。
+                            if (plugin.isNotEmpty()) plugin
+                            else {
+                                AppLog.w("SEARCH", "插件返回空，回落内置音源补搜「$k」")
+                                runCatching { music.search(null, k, s) }.getOrDefault(emptyList())
+                                    .map { it.copy(source = MusicSource.NETEASE) }
+                            }
+                        }
                         null -> (music.search(null, k, s) + music.searchCustom(customSources, k)
                             + runCatching { mfApi.search(k) }.getOrDefault(emptyList()))
                             .distinctBy { it.id }
                         else -> music.search(selectedSource, k, s)
                     }
-                }
-                if (results.isEmpty() && selectedSource == MusicSource.MUSICFREE && mfPlugins.isEmpty()) {
-                    snack = "还没有安装音源插件：到设置里导入订阅索引后即可检索"
                 }
                 searchResults = results
                 AppLog.i("SEARCH", "「$k」source=${selectedSource?.name ?: "全部"} → ${results.size} 条；已装插件 ${mfPlugins.size} 个")

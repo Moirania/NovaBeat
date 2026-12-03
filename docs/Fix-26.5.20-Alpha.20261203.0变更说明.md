@@ -67,3 +67,31 @@
 - **全局调试日志**：`AppLog` 记录启动、所有网络请求、插件下载/装载/HTTP/search/取流、搜索结果与播放失败；内存 1200 行 + 落盘 `novabeat.log`（2MB 轮转）。设置里可导出 `.log`、可清空。日志不含账号、Cookie 与完整播放直链。
 - **搜索提示**：插件/自定义音源返回空时给出「去跑连接测试 / 导出日志」的指向，不再笼统提示换关键词。
 - 歌词链路仍未改动；`versionName` 保持 `Fix-26.5.20-Alpha.20261203.0`，`versionCode 18`，固定签名不变。
+
+---
+
+## 追加修订（同版本重构建 · 依据真机 .log 修复插件搜索）
+
+日志结论：12 个插件**下载与装载全部成功**，但每次 `search("热门")` 都 0 条，稳定复现。
+错误集中在三类，全部指向「运行时给插件的工具箱形状不对」，不是网络或防盗链：
+
+| 报错 | 插件 | 根因 |
+| --- | --- | --- |
+| `Cannot read properties of undefined (reading 'get'/'post'/'request')` | bilibili / 猫耳FM / Audiomack / 音悦台 / 快手 | TS 编译产物用 `axios_1.default.get()`，而 `require('axios')` 返回的函数没有 `.default` |
+| `(0 , axios_1.default) is not a function` | Youtube / udio | `__importDefault` 取默认导出时形状不匹配 |
+| `env.getUserVariables is not a function` | Navidrome | 缺用户变量 API |
+
+**本轮修复**
+
+- `axios` 让同一个可调用函数同时满足三种形态：加 `default`（指向自身）、`__esModule`、完整方法集（get/post/put/delete/head/options/patch/request/getUri/all/spread）、`AxiosError`、`CancelToken.source`、`isCancel`、`Axios`；`create()` 返回的实例同样补齐 `request`/`default`/`interceptors.use` 返回值。
+- `require` 对 `axios/lib/...` 子路径一律回落主对象。
+- 新增 **XHR 桥**与 **fetch 桥**：自带浏览器版 axios 的打包插件也能发请求，且走原生 HTTP 桥不受 CORS 限制；`rawStatus` 让 4xx/5xx 带 body 正常交给插件判断，axios 语义仍按非 2xx reject。
+- 新增 `env.getUserVariables / setUserVariables / getConfig / setConfig`，用户变量存本机 SharedPreferences；设置面板提供「插件用户变量」每行 `key=value` 输入（WebDAV / Navidrome 需要服务器地址）。变量只存本机，日志不记录内容。
+- 会话上限 8 → 16，移除时跳过仍有未完成调用的会话，消除日志里的 `i03 was cancelled`。
+- 插件整体返回空时**自动回落内置音源**补一批可播曲目，不让用户面对空列表；回落写日志。
+- 运行时 `__mfSelfCheck()` 在装载时把 axios / XHR / fetch / 用户变量是否齐全写进日志，连接测试首行直接显示。
+- `MF.HTTP` 日志只记 host 与路径，去掉 query，避免 token 泄露。
+
+Node 模拟宿主已验证 13 项：三种 axios 导出形态、create 实例、子路径回落、XHR / fetch 桥、用户变量读取、三条网络链路各自收到响应，全部通过。
+
+歌词链路未改；`versionName` 保持 `Fix-26.5.20-Alpha.20261203.0`，`versionCode 18`，固定签名不变。

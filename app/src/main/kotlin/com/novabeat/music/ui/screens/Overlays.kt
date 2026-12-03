@@ -437,6 +437,25 @@ fun SettingsSheet(
                     TextButton(onClick = { vm.openMfAgreement() }) { Text("查看权属声明", maxLines = 1) }
                 }
             }
+            item { GroupLabel("插件用户变量") }
+            item {
+                Text("WebDAV / Navidrome 这类插件要读服务器地址。每行一条 key=value，"
+                    + "保存后重新搜索生效；只存本机，不会写进日志。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            item {
+                var varsText by remember(vm.mfUserVars) { mutableStateOf(vm.mfUserVars) }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = varsText, onValueChange = { varsText = it },
+                        label = { Text("例如：url=https://nas.example.com") },
+                        minLines = 2, maxLines = 5,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(onClick = { vm.saveMfUserVars(varsText) }) { Text("保存用户变量") }
+                }
+            }
             item { GroupLabel("连接测试与调试日志") }
             item {
                 Text("搜不到歌时先跑一次连接测试，会逐段检查索引、脚本下载、运行时装载与 search 结果；"
