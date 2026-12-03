@@ -19,7 +19,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.brotli.dec.BrotliInputStream
 import org.json.JSONObject
-import org.brotli.dec.BrotliInputStream
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.util.Locale
@@ -337,12 +336,13 @@ class NeteaseQrLoginClient(
     }
 
     private fun okhttp3.Response.readBodyText(): String {
-        val responseBody = body
+        // okhttp4 的 Response.body 在 Kotlin 里是 ResponseBody?，空体直接返回空串。
+        val stream = body?.byteStream() ?: return ""
         val encoding = header("Content-Encoding")?.lowercase(Locale.getDefault())
         val bytes = when (encoding) {
-            "br" -> BrotliInputStream(responseBody.byteStream()).use { it.readBytesLimited(NETEASE_QR_MAX_RESPONSE_BYTES) }
-            "gzip" -> GZIPInputStream(responseBody.byteStream()).use { it.readBytesLimited(NETEASE_QR_MAX_RESPONSE_BYTES) }
-            else -> responseBody.byteStream().use { it.readBytesLimited(NETEASE_QR_MAX_RESPONSE_BYTES) }
+            "br" -> BrotliInputStream(stream).use { it.readBytesLimited(NETEASE_QR_MAX_RESPONSE_BYTES) }
+            "gzip" -> GZIPInputStream(stream).use { it.readBytesLimited(NETEASE_QR_MAX_RESPONSE_BYTES) }
+            else -> stream.use { it.readBytesLimited(NETEASE_QR_MAX_RESPONSE_BYTES) }
         }
         return String(bytes, StandardCharsets.UTF_8)
     }

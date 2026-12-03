@@ -1128,8 +1128,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         null -> (music.search(null, k, s) + music.searchCustom(customSources, k)
                             + runCatching { mfApi.search(k) }.getOrDefault(emptyList())
-                            + if (s.ytCookie.isNotBlank()) runCatching { music.search(MusicSource.YOUTUBE, k, s) }.getOrDefault(emptyList()) else emptyList()
-                            + if (s.serverUrl.isNotBlank()) runCatching { music.search(MusicSource.SERVER, k, s) }.getOrDefault(emptyList()) else emptyList())
+                            + (if (s.ytCookie.isNotBlank()) runCatching<List<Track>> { music.search(MusicSource.YOUTUBE, k, s) }.getOrDefault(emptyList()) else emptyList<Track>())
+                            + (if (s.serverUrl.isNotBlank()) runCatching<List<Track>> { music.search(MusicSource.SERVER, k, s) }.getOrDefault(emptyList()) else emptyList<Track>()))
                             .distinctBy { it.id }
                         else -> music.search(selectedSource, k, s)
                     }
