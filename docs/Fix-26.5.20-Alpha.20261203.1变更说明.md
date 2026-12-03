@@ -86,3 +86,46 @@ TTML / Ruby / 罗马音 / 对齐 / 动画 / 逐字同步与封面相关逻辑本
 
 边界：dash 的 video 轨无声，所以视频模式用合并流，清晰度受平台与 Cookie 限制；
 收藏夹非公开内容需用户自己的 B站 Cookie；视频模式在后台/锁屏时不保留画面 Surface。
+
+## 七、播放链路修复（同版本第二次重构建，依据 V2164A 实机日志）
+
+日志证据：22:22:42 起播到 22:26:11，**每一条** `*.bilivideo.com` / `*.mountaintoys.cn` 直链都返回
+`Media3 error code=2004 / Response code: 403`；9 条候选逐条 prepare，每条 403 要等 3~4 秒，
+一轮 30 秒以上，之后自动换源再来一轮。B站扫码在 22:24:03 成功拿到 SESSDATA，
+但 Cookie 只用于 `api.bilibili.com` 请求，**从未进入播放器**。同时冷启动 8 秒内打出上百个请求
+（3 页 B站检索 + 推荐池 90 条预取 + 12 个插件预热），用户点歌时全部排队。
+
+### 1. 逐文件移植 NeriPlayer 的 B站拉流层（不是仿照，是上游源码）
+- `BiliStreamUrls.kt`、`BiliStreamCredentialInterceptor.kt`：与上游逐字一致落盘，保留原包名。
+- `BiliStreamHeaders.kt`：逐行移植 `ConditionalHttpDataSourceFactory.buildBiliDataSpec()` 的 B站分支，
+  去掉上游的 `BiliCookieRepository` / YouTube / 统计 / `ServerAwareHttpDataSource` 依赖，
+  凭据改由本机设置传入。该类整块复制进单模块工程编译不过，故只搬 B站分支并注明来源。
+- `media3-datasource-okhttp` 替换 `DefaultHttpDataSource`，重定向逐跳保留请求头；
+  `BiliStreamCredentialInterceptor` 在网络层防止 Cookie 被带到非 B站重定向域。
+
+旧实现与上游的四处关键差异，正是 403 的根因：
+
+| 项 | 旧 NovaBeat | 上游 / 本版 |
+| --- | --- | --- |
+| headers | `setHttpRequestHeaders(h)` 用新 map **覆盖**，丢掉 Media3 生成的 `Range` | `LinkedHashMap(dataSpec.httpRequestHeaders)` 保留后注入 |
+| Referer | `https://www.bilibili.com/`（带斜杠） | `https://www.bilibili.com` |
+| UA | Android Chrome 120 | PC Chrome 124 |
+| Cookie | 完全没注入播放器 | https + 非 Akamai 域注入登录 SESSDATA |
+| 域名判定 | 只认含 `bili` 的 host | `bilivideo.com` / `bilivideo.cn` / `mountaintoys.cn`（日志里那条 `edge.mountaintoys.cn` 正是漏网） |
+
+另外补齐：海外 COS (`upos-sz-mirrorcosov`) 无 Range 时加 `bytes=0-`；候选按上游
+`prioritizeBiliStreamUrls` 排序（upos 主站优先）；`updateBiliCookie()` 在设置变化、服务绑定、
+扫码成功三处同步登录态。视频模式的 `durl` 合并流走同一 DataSource，同样受益。
+
+### 2. 延迟
+- 失败后不再 9 条串行：并发 `Range: bytes=0-1` 预检剩余候选（2 字节、3s 超时），只把 200/206
+  的排到前面，一次探测取代 8 次超时等待。
+- OkHttp connect/read 超时 3s / 6s（原 5s / 8s）。
+- 冷启动削峰：推荐预取上限 90 → 40、并发 6 → 3、延迟 1.2s 启动；插件预热错峰到首帧后 2.5s；
+  搜索预取并发 4 → 3；**用户点歌立即 cancel 后台预取 Job**，把网络让给这一次起播。
+
+### 3. 边界
+修复依据的是上游真实源码与实机日志的错误码，但判定 `403` 是否彻底消失仍需真机复测：
+部分 B站 CDN 可能对 UA / Referer 之外的参数（时效签名、地区）另有校验。视频画面是否出现
+同样需要实机确认——日志里这一轮没有视频模式的记录。若仍有个别 403，导一份新日志即可看到
+预检留下的可用直链数与失败 host。

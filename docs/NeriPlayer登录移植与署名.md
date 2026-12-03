@@ -79,3 +79,20 @@ GitHub / WebDAV 同步账号与「一起听」身份属于元数据同步，未�
 
 本项目不提供密钥、账号，不提供规避付费 / DRM / 地区限制的方案；在线功能使用用户自己的
 平台账号授权，Cookie 只存本机 DataStore、不写入调试日志。
+
+## B站拉流层逐文件移植（20261203.1 第二次重构建）
+
+除登录源码与 YouTube Music 链路外，本次另按上游源码移植了 B站播放请求层：
+
+- `moe.ouom.neriplayer.platform.bilibili.api.stream.BiliStreamUrls.kt`（逐字一致）
+- `moe.ouom.neriplayer.platform.bilibili.api.stream.BiliStreamCredentialInterceptor.kt`（逐字一致）
+- `moe.ouom.neriplayer.core.player.engine.datasource.BiliStreamHeaders.kt`：
+  逐行移植 `ConditionalHttpDataSourceFactory.buildBiliDataSpec()` 的 B站分支
+
+`ConditionalHttpDataSourceFactory.kt` 本身还依赖 `BiliCookieRepository`、`YouTubeAuthRepository`、
+`TrafficStatsRepository`、`ServerAwareHttpDataSource`、`ResumableChunkedHttpDataSource` 与多模块
+装配层，整块复制进 NovaBeat 单模块工程无法编译；因此只搬 B站分支，凭据由本地 DataStore 提供，
+并在文件头注明来源。上游 `BILI_USER_AGENT` / `BILI_REFERER` / `BILI_AKAMAI_HOST` 常量、
+`isBiliStreamHost` 域名集合与 `prioritizeBiliStreamUrls` 排序均保持原值。
+
+以上文件同样适用 GPL-3.0-or-later，署名见应用内「关于」页与本文件。
