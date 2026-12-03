@@ -770,7 +770,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 手动粘贴 YouTube Music Cookie：按 NeriPlayer 的字段口径清洗后存本机。 */
     fun importYtCookie(raw: String) = viewModelScope.launch {
-        val c = YtMusicApi().parseCookie(raw)
+        val c = YtMusicApi.parseCookie(raw)
         if (c.isBlank()) { snack = "没识别出 Cookie，粘贴 cookie: 开头那一行或分号分隔的键值"; return@launch }
         settingsStore.setYtCookie(c)
         snack = "YouTube Music Cookie 已保存到本机"

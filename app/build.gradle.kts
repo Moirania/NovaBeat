@@ -78,6 +78,7 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.media3.common)
     implementation(libs.media3.exoplayer)
+    implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.datasource)
     implementation(libs.media3.session)
     implementation(libs.coil.compose)
@@ -87,4 +88,9 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.zxing.core)
     implementation(libs.brotli.dec)
+    // NeriPlayer 完整 YouTube Music 链路（poToken / EJS / NewPipe 回退 / HLS）逐文件移植所需
+    implementation(libs.newpipe.extractor)
+    implementation(libs.androidx.webkit)
+    implementation(libs.androidx.javascriptengine)
+    implementation(libs.androidx.security.crypto)
 }

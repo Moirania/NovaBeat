@@ -26,19 +26,38 @@ Native Attribution License 只覆盖 `modules/native/src/main/cpp/` 下自有 na
 重现上游 Activity 的 QRCodeWriter 位图生成。新增依赖：OkHttp 4.12.0、zxing 3.5.3、
 org.brotli:dec 0.1.2（上游同样使用）。
 
-## YouTube Music 音源的边界（必须如实说明）
+## YouTube Music：完整链路逐文件移植（20261203.1 重构建）
 
-上游有**完整** YouTube Music 音源：113 个 Kotlin 文件、约 1.07 MB，跨 `modules/model`、
-`modules/platform`、`modules/playback/*`、`modules/local` 与 `app`，包含 Innertube 页面解析、
-poToken、EJS challenge 求解、NewPipe 回退、HLS 与缓存。整块复制进单模块工程无法编译，
-也未逐文件移植。
+上游 YouTube Music 音源共 113 个 Kotlin 文件、约 1.07 MB，跨 6 个模块。本次按**符号级
+依赖闭包**逐文件移植了其中 **86 个源码文件**（约 0.8 MB），保留上游原始包名与实现，
+未改写协议逻辑，仅由兼容层提供 3 个环境符号（`BuildConfig`、`DynamicProxySelector`、
+`NetworkDns`）。排除的是 Compose UI、ViewModel、播放运行时与 Hilt 装配层——它们不属于
+音源链路，且依赖上游 `R`、`AppContainer`、`PlayerManager`，无法在单模块工程编译。
 
-本版按上游真实协议常量实现一条最小可用链路：`YouTubeMusicClient.kt` 的端点与
-`WEB_REMIX` / client 67 头、`YouTubeMusicRequestContext.kt` 的 SONGS params、
-首页 ytcfg 取 API key / clientVersion / VISITOR_DATA，`search` 与 `player` 请求体一致。
-未移植：poToken、signatureCipher 解密、EJS challenge、NewPipe 回退、HLS。因此部分曲目
-会明确返回空直链并在日志里写「需要签名解密」，不会伪造地址。大陆网络到
-music.youtube.com 通常不可达，此音源在该网络环境下不可用。
+移植范围含用户点名的完整链路：
+
+| 层 | 上游文件（节选） | 能力 |
+| --- | --- | --- |
+| client | `YouTubeMusicClient.kt`（78 KB） | bootstrap / search / browse / player，重试与 locale 回退 |
+| parser | `YouTubeMusicResponseParser.kt`（79 KB） | Innertube 响应解析 |
+| protocol | `YouTubePlayerRequestComposer.kt`、`YouTubePlayerResponseParsers.kt`、`YouTubeMusicRequestContext.kt` | WEB_REMIX / TV / Android VR 客户端请求体与 SONGS params |
+| poToken | `YouTubeWebPoTokenProvider.kt`、`YouTubeWebSession.kt`、`YouTubePlaybackManifestPoToken.kt` | WebView / BotGuard 取 poToken 并注入 manifest |
+| EJS | `YouTubeEjsChallengeSolver.kt`、`YouTubeEjsWebViewFallbackSolver.kt`、`YouTubeJsSolveQueue.kt`、`YouTubePlayerScriptStore.kt`、`YouTubeStreamingCipherResolution.kt` | `androidx.javascriptengine` JS 沙箱解 player.js，signatureCipher / n-param 解密 |
+| fallback | `NewPipeOkHttpDownloader.kt`、`YouTubeNewPipeFallbackStore.kt` | NewPipeExtractor v0.26.4 匿名回退 |
+| auth | `YouTubeAuthRepository.kt`、`YouTubeAuthBundleSupport.kt`、`YouTubeCookieSupport.kt`、`YouTubeWebLoginVerifier.kt` 等 | 加密存储、Cookie 清洗、会话校验与轮换 |
+| transport | `YouTubeRequestSupport.kt`、`YouTubeResponseBodyReader.kt`、`YouTubeGoogleVideoRangeSupport.kt` | 请求头、Brotli/Gzip、Range 与限流退避 |
+
+新增依赖：`com.github.TeamNewPipe:NewPipeExtractor:v0.26.4`（JitPack，与上游同版本）、
+`androidx.webkit:1.16.0`、`androidx.javascriptengine:1.1.1`、
+`androidx.security:security-crypto:1.1.0`、`androidx.media3:media3-exoplayer-hls:1.5.1`。
+
+NovaBeat 侧只写一个桥接 `YtMusicApi`：把本机 Cookie 包成 `YouTubeAuthBundle`，
+调用 `YouTubeMusicClient.search()` 与 `YouTubeMusicPlaybackRepository.getBestPlayableAudio()`
+（后者串联 poToken / EJS / NewPipe / HLS）。**不再使用上一版那条简化 Innertube 直链。**
+
+边界：大陆网络到 music.youtube.com 通常不可达，此音源在该网络环境下不可用；上游
+GitHub / WebDAV 同步账号与「一起听」身份属于元数据同步，未接入；完整链路的运行时
+行为（JS 沙箱在各 ROM 的可用性、BotGuard 页面、poToken 时效）无真机验证。
 
 ## 自建服务器
 

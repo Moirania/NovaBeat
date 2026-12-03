@@ -34,7 +34,7 @@ class MusicRepository(
     private val backup: BackupMusicApi,
 ) {
     private val customApi = CustomSourceApi()
-    private val ytMusic = YtMusicApi()
+    private val ytMusic = YtMusicApi(context)
     private val subsonic = SubsonicApi()
 
     suspend fun searchCustom(sources: List<CustomSource>, keyword: String): List<Track> = withContext(Dispatchers.IO) {
@@ -137,6 +137,13 @@ class MusicRepository(
             track.source == MusicSource.NETEASE ->
                 return@withContext netease.lyric(track.id.removePrefix("netease_"), s.neteaseCookie)
         }
+        // B站视频标题常只有【4K】【官方MV】【搬运】这类标签、压根没写歌名。
+        // 这种情况下任何在线补词都是瞎猜，直接放弃，不再发起检索。
+        if (track.source == MusicSource.BILIBILI &&
+            !com.novabeat.music.data.lyrics.LyricMatcher.hasUsableSongName(track.title, track.artist)) {
+            AppLog.w("Lyric", "B站标题无可识别歌名，放弃在线补词：${track.title}")
+            return@withContext ""
+        }
         // 非网易云曲目：先抽真歌名，再对搜索结果逐条打分，绝不用 firstOrNull 硬塞。
         val qs = com.novabeat.music.data.lyrics.LyricMatcher.queries(track.title, track.artist)
         if (qs.isEmpty()) {
@@ -160,9 +167,13 @@ class MusicRepository(
         }
         val (hit, score) = best
         AppLog.i("Lyric", "补词最高分 ${"%.2f".format(score)}：「${track.title}」→「${hit.title}」(${hit.artist})")
-        if (score < com.novabeat.music.data.lyrics.LyricMatcher.ACCEPT) {
+        // B站标题噪声多，阈值比其它音源更严；候选曲名本身也必须像个歌名。
+        val minScore = if (track.source == MusicSource.BILIBILI) 0.70
+            else com.novabeat.music.data.lyrics.LyricMatcher.ACCEPT
+        if (score < minScore ||
+            !com.novabeat.music.data.lyrics.LyricMatcher.isCredibleTarget(hit.title)) {
             // 宁可空歌词，也不显示一首不相干歌的 LRC。
-            AppLog.w("Lyric", "拒绝低分匹配（${"%.2f".format(score)} < ${com.novabeat.music.data.lyrics.LyricMatcher.ACCEPT}），不显示错歌词")
+            AppLog.w("Lyric", "拒绝低分/非歌名匹配（${"%.2f".format(score)} < ${minScore}），不显示错歌词")
             return@withContext ""
         }
         runCatching { netease.lyric(hit.id.removePrefix("netease_"), s.neteaseCookie) }.getOrDefault("")

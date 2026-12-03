@@ -8,7 +8,9 @@ class NovaBeatApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         AppLog.init(this)
-        AppLog.i("App", "NovaBeat Fix-26.5.20-Alpha.20261203.0 启动")
+        AppLog.i("App", "NovaBeat ${runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        }.getOrDefault("未知版本")} 启动")
         AppGraph.get(this)
     }
 }

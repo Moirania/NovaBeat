@@ -16,14 +16,18 @@
 状态提示、刷新二维码；成功把 Cookie 写本机 DataStore，不上传、不写日志。
 GPL-3.0 显著署名写在应用内「关于」页，明细见 `docs/NeriPlayer登录移植与署名.md`。
 
-## 二、YouTube Music 音源与登录
+## 二、YouTube Music 完整链路（同版本重构建补齐）
 
-NeriPlayer 有完整 YouTube Music 音源（113 个 Kotlin 文件、约 1.07 MB、跨 6 个模块），
-整块复制进单模块工程不可编译。本版按上游真实协议常量实现一条最小可用链路：
-bootstrap 从 music.youtube.com 首页 ytcfg 取 API key / clientVersion / VISITOR_DATA；
-`WEB_REMIX` + client 67 请求头；`search` 用上游 SONGS params；`player` 取 adaptiveFormats
-里的 audio 直链。未移植 poToken、signatureCipher 解密、EJS challenge、NewPipe 回退与 HLS，
-这类曲目明确返回空直链并写日志，不伪造地址。大陆网络到该域名通常不可达，音源在此环境下不可用。
+按符号级依赖闭包逐文件移植上游 **86 个源码文件**（保留原包名与实现，仅 3 个环境符号由
+兼容层提供），含 client / parser / protocol / **poToken** / **EJS challenge**
+（`androidx.javascriptengine` JS 沙箱 + WebView fallback）/ signatureCipher 解密 /
+**NewPipe** 回退 / HLS / auth / transport。排除的是上游 Compose UI、ViewModel 与播放运行时
+装配层（依赖 `R` / `AppContainer` / `PlayerManager`，不属于音源链路）。
+
+新增依赖：NewPipeExtractor v0.26.4（JitPack）、androidx.webkit 1.16.0、
+androidx.javascriptengine 1.1.1、androidx.security-crypto 1.1.0、media3-exoplayer-hls。
+桥接层 `YtMusicApi` 调用上游 `YouTubeMusicClient.search()` 与
+`YouTubeMusicPlaybackRepository.getBestPlayableAudio()`，取代上一版简化 Innertube 直链。
 
 登录：内嵌 WebView 打开 music.youtube.com，用户登录后读取该域 Cookie 存本机；
 也支持手动粘贴 Cookie（按上游 `YouTubeAuthImportParser` 的字段口径清洗）。
@@ -42,7 +46,19 @@ Airsonic 等。设置页填地址、用户名、密码，凭据只发给用户�
 - 自动换源、坏链排除、失败复位与「重试」保持上一版逻辑。
 - 「全部」搜索纳入 YT Music（已登录时）与自建服务器（已配置时）；筛选 chips 自动出现两项。
 
-歌词（TTML / Ruby / 罗马音 / 对齐 / 动画 / 防错配）本版未改动。
+## 五、B站歌词乱匹配修复
+
+B站视频标题常只有【4K】【官方MV】【搬运】等标签、压根没写歌名。旧逻辑把清洗后的标签
+当歌名去网易云搜，短词又能吃「完全一致 / 包含关系」的高分捷径，于是显示不相干的 LRC。
+
+- `LyricMatcher` 新增噪声词表与 `isCredibleTarget()`：剥掉标签词后仍需 ≥2 个中日韩文字
+  或 ≥4 个拉丁字母才算歌名；纯数字、纯标签一律作废。
+- `score()` 对短词（<4 字符）禁用高分捷径，只走 bigram Jaccard。
+- `MusicRepository.lyric()` 对 B站曲目前置 `hasUsableSongName()` 判断，无歌名直接放弃，
+  连检索都不发；匹配阈值从 0.45 提到 0.70，且要求候选曲名本身也像个歌名。
+- 启动日志版本号改从 PackageInfo 读取，不再写死旧版本字符串。
+
+TTML / Ruby / 罗马音 / 对齐 / 动画 / 逐字同步与封面相关逻辑本版未改动。
 日志文件名 `软件名-版本号-设备型号-时间日期.log` 保持。
 
 ## 边界
