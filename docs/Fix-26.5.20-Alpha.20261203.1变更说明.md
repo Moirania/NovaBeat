@@ -163,3 +163,57 @@ Range 链路。合并流失败时退化为纯音频，并在日志标注，不�
 编译与包内容已验证，但**各稿件实际能否解码出画面仍需真机确认**。若个别视频仍黑，
 导一份日志看有没有 `视频尺寸` 那行：没有 = 还是没拿到视频轨（接口/版权限制），
 有但比例不对 = `onVideoSizeChanged` 上报值需要再校准。
+
+## 九、B站部分视频仍黑屏 / 403：CDN 线路与设备横屏（同版本第四次重构建）
+
+用户实机日志（23:28）给出两条关键记录：
+
+```
+Media3 错误 code=2004 host=xy183x247x185x31xy.mcdn.bilivideo.cn cause=pb1: Response code: 403
+Media3 错误 code=2004 host=xy58x144x144x30xy.edge.mountaintoys.cn cause=pb1: Response code: 403
+... 换源无果，已复位等待重试
+```
+
+两条都是【4K Hi-Res】/【无损HiRes】稿件，且都是 **`候选 1/1`**。所以这次不是比例问题，
+是**取流只拿到一条最低优先级的 CDN 镜像地址，403 后没有任何可换的线路**，播放器停在错误态，
+视频模式下的 `SurfaceView` 收不到帧、又盖住了封面，于是上半屏整块黑。
+
+### 1. 为什么会拿到镜像地址
+旧 `resolveVideoUrl` / `resolveUrls` 只请求一次 `fnval=0&fourk=1`（或 `fnval=16`），
+且只取 `durl[0].url` / `dash.audio[0].baseUrl`，backup 基本没收；播放器因此 `候选 1/1`。
+B站对高码率稿件常返回 `xy*.mcdn.bilivideo.cn`、`xy*.edge.mountaintoys.cn` 这类 IP 化镜像，
+上游 `prioritizeBiliStreamUrls` 给它们的评分最低（1/2），`upos-*.bilivideo.com` 主站才是 3。
+
+### 2. 多档 playurl + 全 backup + 主站优先
+`BilibiliApi.streamSet()` 依次试四档：
+`(fnval=16, fourk=1, qn=127)` → `(16, 0, 80)` → `(0, 0, 64)` → `(0, 0, 16)`，
+优先走 WBI 签名端点 `/x/player/wbi/playurl`，失败回退旧端点。每档把
+`durl` / `dash.video` / `dash.audio` 的 `url` / `baseUrl` / `backupUrl` / `backup_url`
+全部收齐，用上游 `prioritizeBiliStreamUrls` 把 `upos` 主站排到镜像前面，去重后交给播放器。
+纯音频、视频合并流、dash 分离流三条链路共用这份结果。播放器的候选轮换与并发预检从此有真正可换的线路。
+
+### 3. 403 时先降档重取，而不是按曲名换源
+`handlePlaybackError` 对 B站 403 / Source error 先调 `streamSet` 拿低码率 `durl` 或主站 backup，
+排除已失败 URL 后直接起播；`dash` 情形重建多组 `(video, audio)` 线路。
+旧逻辑跳到 `resolveByQuery` 按曲名模糊搜，拿不到原稿件的视频轨，所以「换源无果 + 黑屏」。
+
+### 4. dash 分离流也能换线路
+`PlaybackService.playPair` 现在接多组候选（最多 4 路 video × 3 路 audio），
+`onPlayerError` 在分离流模式下只换下一组 CDN 线路，**不退回纯音频**（退回就又黑屏）。
+
+### 5. 失败时不再整屏黑
+播放页视频层加 `vm.playbackError == null` 条件：起播失败立即撤掉 `SurfaceView`，
+回退显示封面 / 歌词，控制区仍给出错误提示与「重试」。
+
+### 6. 设备横屏 / 竖屏（澄清口径）
+上一轮做的是**视频内容比例**自适应（横屏 16:9、竖屏 9:16），**不是设备旋转后的布局**——
+这点之前没说清。本轮补设备方向适配：播放页用 `BoxWithConstraints` 判断
+`maxWidth > maxHeight * 1.15`：
+- **横屏**：`Row` 分栏，主视觉（封面 / 视频 / 歌词）在左 `weight(1f)`，标题、进度条、播放控制与底部操作在右固定宽度（`min(W*0.42, 360dp)`），不再把所有内容塞进一根竖列导致底部按钮被高度裁掉；视频容器仍按真实比例在左侧区域内接。
+- **竖屏**：保持原来的单列 `Column`，布局不变。
+
+### 边界
+`mcdn` / `edge` 镜像的 403 由 B站 CDN 侧决定；本版靠「收全 backup + 主站优先 + 降档」提高命中率，
+不能保证每个稿件都拿到可播线路。WBI 签名端点在各 ROM / 网络下的返回、横屏分栏的观感、
+以及 `.m4s` 分片能否解码出画面，仍需真机确认。若仍黑，看日志有没有 `视频尺寸` 那行与
+`候选 N/M`：N/M 大于 1 但仍全失败 = CDN 全线不可用；等于 1 = playurl 没返回 backup。
