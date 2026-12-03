@@ -26,6 +26,11 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.datasource.DataSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import com.novabeat.music.core.model.VideoAspect
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
@@ -109,6 +114,11 @@ class PlaybackService : Service() {
     @Volatile private var playGeneration = 0L
     @Volatile private var probeGeneration = 0L
     private lateinit var streamClient: OkHttpClient
+    /** 视频合并流（dash video + audio）复用同一套带 B站请求头的 DataSource。 */
+    private lateinit var mediaDataSource: DataSource.Factory
+    /** 播放器上报的真实视频宽高比（含像素宽高比与旋转修正）；null = 还没有画面或纯音频。 */
+    private val _videoRatio = MutableStateFlow<Float?>(null)
+    val videoRatio: StateFlow<Float?> = _videoRatio
 
     fun updateBiliCookie(raw: String) {
         biliCookie = raw.trim()
@@ -174,9 +184,9 @@ class PlaybackService : Service() {
                 else -> spec
             }
         }
-        val dataSource = DefaultDataSource.Factory(this, resolving)
+        mediaDataSource = DefaultDataSource.Factory(this, resolving)
         player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(mediaDataSource))
             // 起播缓冲从默认 2.5s 降到 1.5s，同时保留足够的播放中缓冲，缩短「点了没声」的等待。
             .setLoadControl(DefaultLoadControl.Builder()
                 .setBufferDurationsMs(20_000, 50_000, 1_500, 2_000)
@@ -189,6 +199,19 @@ class PlaybackService : Service() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _state.value = _state.value.copy(playing = isPlaying)
                 notifyNow(); updateCompatState()
+            }
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                val w = videoSize.width.toFloat()
+                val h = videoSize.height.toFloat()
+                if (w <= 0f || h <= 0f) { _videoRatio.value = null; return }
+                var r = (w / h) * videoSize.pixelWidthHeightRatio
+                // 旋转 90/270 度的竖屏稿件，上报的仍是未旋转尺寸，需要交换宽高。
+                if (videoSize.unappliedRotationDegrees == 90 || videoSize.unappliedRotationDegrees == 270)
+                    r = 1f / r
+                val final = if (r.isFinite() && r > 0f) r else null
+                _videoRatio.value = final
+                AppLog.i(AppLog.Tag.PLAYBACK,
+                    "视频尺寸 ${videoSize.width}x${videoSize.height} par=${videoSize.pixelWidthHeightRatio} rot=${videoSize.unappliedRotationDegrees} → 比例 ${final?.let { String.format("%.3f", it) } ?: "未知"}")
             }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) onEnded?.invoke()
@@ -386,6 +409,7 @@ class PlaybackService : Service() {
 
     fun play(item: PlayItem, urls: List<String>) {
         AppLog.i(AppLog.Tag.PLAYBACK, "play() ${item.title}，传入 ${urls.size} 条地址")
+        _videoRatio.value = null
         val base = urls.map { Http.playable(it) }
             .filter { it.startsWith("http") }.distinct()
         // 上游同款排序：upos 主站优先、bilivideo 次之、第三方镜像最后。
@@ -443,6 +467,44 @@ class PlaybackService : Service() {
             }.getOrDefault(0)
             if (code in 200..299) u to (System.currentTimeMillis() - t0) else null
         } }.awaitAll().filterNotNull().sortedBy { it.second }.map { it.first }
+    }
+
+    /** 用户切换画面策略：自适应 = 完整显示（可能有黑边），铺满 = 裁剪四周。 */
+    fun setVideoAspect(v: VideoAspect) {
+        if (!::player.isInitialized) return
+        player.videoScalingMode = if (v.isFill)
+            C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+        else C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+        AppLog.i(AppLog.Tag.PLAYBACK, "视频画面策略 ${v.label}")
+    }
+
+    /**
+     * B站 fnval=0 没给 durl 合并流时，dash 只有分离的 video / audio 两条轨道。
+     * 用 MergingMediaSource 拼成一条带声带画的媒体源，避免「有 SurfaceView 但整屏黑」。
+     */
+    fun playPair(item: PlayItem, videoUrls: List<String>, audioUrls: List<String>) {
+        val v = videoUrls.firstOrNull { it.startsWith("http") }.orEmpty()
+        val a = audioUrls.firstOrNull { it.startsWith("http") }.orEmpty()
+        if (v.isBlank() || a.isBlank()) { play(item, audioUrls); return }
+        playGeneration++
+        _videoRatio.value = null
+        current = item
+        candidates = audioUrls.filter { it.startsWith("http") }.distinct()
+        candidateIndex = 0
+        _state.value = _state.value.copy(item = item, durationMs = item.durationMs)
+        _progress.value = item.startMs to item.durationMs
+        loadCover(item.coverUrl)
+        val factory = ProgressiveMediaSource.Factory(mediaDataSource)
+        val videoSource = factory.createMediaSource(MediaItem.Builder().setUri(v).build())
+        val audioSource = factory.createMediaSource(MediaItem.Builder().setUri(a).build())
+        player.setMediaSource(MergingMediaSource(videoSource, audioSource))
+        player.setPlaybackParameters(PlaybackParameters(_state.value.speed))
+        player.prepare()
+        if (item.startMs > 0) player.seekTo(item.startMs) else player.seekTo(0L)
+        player.play()
+        _errors.value = null
+        AppLog.i(AppLog.Tag.PLAYBACK, "dash 分离流合并起播 ${item.title}（video+audio，画面不黑屏）")
+        notifyNow(); updateCompatState()
     }
 
     private fun startCandidate() {

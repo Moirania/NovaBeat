@@ -26,6 +26,7 @@ import com.novabeat.music.core.model.Playlist
 import com.novabeat.music.core.model.Podcast
 import com.novabeat.music.core.model.RepeatMode
 import com.novabeat.music.core.model.SeekStyle
+import com.novabeat.music.core.model.VideoAspect
 import com.novabeat.music.core.model.SourceImportState
 import com.novabeat.music.core.model.SampleData
 import com.novabeat.music.core.model.SearchTarget
@@ -306,6 +307,11 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     private var recJob: kotlinx.coroutines.Job? = null
     /** 搜索结果后台预取直链的 Job；用户点歌时立即取消，把网络让给起播。 */
     private var prefetchJob: kotlinx.coroutines.Job? = null
+    /** 播放器上报的真实视频宽高比：横屏 16:9、竖屏 9:16 自动识别。 */
+    private val _videoRatio = kotlinx.coroutines.flow.MutableStateFlow<Float?>(null)
+    val videoRatio: kotlinx.coroutines.flow.StateFlow<Float?> = _videoRatio
+    /** fnval=0 没给 durl 时，dash 的 (video, audio) 分离流暂存到起播。 */
+    private var pendingDashPair: Pair<String, String>? = null
     var volume by mutableStateOf(1.0f); private set
     var backupPlatform by mutableStateOf("qq"); private set
 
@@ -355,10 +361,13 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 s.setSpeed(speed); s.setRepeat(repeat); s.setShuffle(shuffle)
                 // 登录态必须在绑定后也推一次，否则冷启动到扫码前那段拉流拿不到 Cookie。
                 s.updateBiliCookie(_settings.value.biliCookie)
+                s.setVideoAspect(_settings.value.videoAspect)
+                viewModelScope.launch { s.videoRatio.collect { _videoRatio.value = it } }
                 viewModelScope.launch { s.state.collect { st -> isPlaying = st.playing; durationMs = st.durationMs } }
                 viewModelScope.launch { s.progress.collect { _progress.value = it } }
                 viewModelScope.launch { s.errors.collect { e -> if (!e.isNullOrBlank()) { handlePlaybackError(e); s.clearError() } } }
-                pending?.let { s.play(it.first, it.second); pending = null }
+                pendingDash?.let { (itm, v, a) -> s.playPair(itm, listOf(v), a); pendingDash = null; pending = null }
+                    ?: pending?.let { s.play(it.first, it.second); pending = null }
             }
         }
         override fun onServiceDisconnected(name: ComponentName?) { bound = false; service = null }
@@ -371,6 +380,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 speed = it.speed
                 backupPlatform = it.backupPlatform
                 service?.updateBiliCookie(it.biliCookie)
+                service?.setVideoAspect(it.videoAspect)
             }
         }
         viewModelScope.launch {
@@ -737,6 +747,14 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         if (s != null) s.play(item, urls) else pending = item to urls
     }
 
+    /** 服务还没绑定时也要能排队 dash 合并流。 */
+    private var pendingDash: Triple<PlayItem, String, List<String>>? = null
+    private fun playOrPendingPair(item: PlayItem, video: String, audio: List<String>) {
+        val s = service
+        if (s != null) s.playPair(item, listOf(video), audio)
+        else { pendingDash = Triple(item, video, audio); pending = item to audio }
+    }
+
     // ---- 导航 ----
     fun select(d: Destination) {
         destination = d; detailPodcast = null
@@ -924,6 +942,11 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         if (cur.contains(name)) cur.remove(name) else cur.add(name)
         settingsStore.setCustomPoolSources(cur)
         refreshRecommendations(force = true, user = true)
+    }
+    fun setVideoAspect(v: VideoAspect) = viewModelScope.launch {
+        settingsStore.setVideoAspect(v)
+        service?.setVideoAspect(v)
+        snack = if (v.isFill) "已铺满裁剪，竖屏视频会裁掉两侧" else "已自适应，横屏 16:9 / 竖屏 9:16 自动识别"
     }
     fun setBiliVideoMode(v: Boolean) = viewModelScope.launch {
         settingsStore.setBiliVideoMode(v)
@@ -1454,6 +1477,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         // 用户主动点歌优先级最高：停掉后台直链预取，别让几十个探测请求堵住这一次起播。
         prefetchJob?.cancel()
+        pendingDashPair = null
         viewModelScope.launch {
             // 用户主动点歌就允许再次换源，不再被上一轮的「只试一次」永久拦住。
             fallbackTried.remove(track.id)
@@ -1529,8 +1553,20 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             val urls = withTimeoutOrNull(7_000) {
                 val a = async {
                     // 视频模式用合并流（fnval=0，有画面也有声音），纯音频模式用 dash.audio。
-                    if (track.source == MusicSource.BILIBILI && s.biliVideoMode)
-                        runCatching { music.resolveBiliVideoUrl(probe.id, s.biliCookie) }.getOrDefault(emptyList())
+                    if (track.source == MusicSource.BILIBILI && s.biliVideoMode) {
+                        val durl = runCatching { music.resolveBiliVideoUrl(probe.id, s.biliCookie) }.getOrDefault(emptyList())
+                        if (durl.isNotEmpty()) durl
+                        else {
+                            // 新版稿件 fnval=0 经常只给 dash 分离流、没有 durl。
+                            // 旧版这时会退回纯音频直链，SurfaceView 收不到画面 = 整屏黑。
+                            val pair = runCatching { music.resolveBiliDashPair(probe.id, s.biliCookie) }.getOrNull()
+                            if (pair != null) {
+                                pendingDashPair = pair
+                                AppLog.i(AppLog.Tag.PLAYBACK, "durl 为空，改用 dash video+audio 合并流")
+                            }
+                            emptyList()
+                        }
+                    }
                     else
                         runCatching { music.resolveUrls(probe, s) }.getOrDefault(emptyList())
                 }
@@ -1576,11 +1612,14 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         AppLog.d(AppLog.Tag.PLAYBACK, "歌词代次 → $gen（${track.title}）")
         // 非视频模式立刻解绑画面，避免上一首 B站视频残留在 SurfaceView 上。
         if (track.source != MusicSource.BILIBILI || !settings.value.biliVideoMode) clearVideoSurface()
-        playOrPending(
-            PlayItem(track.id, track.title, track.artist,
-                effectiveCover(track, _settings.value.hideCover), track.durationMs, false),
-            urls,
-        )
+        val item = PlayItem(track.id, track.title, track.artist,
+            effectiveCover(track, _settings.value.hideCover), track.durationMs, false)
+        val dash = pendingDashPair
+        pendingDashPair = null
+        if (dash != null) {
+            playOrPendingPair(item, dash.first, listOf(dash.second) + urls.filter { it != dash.second })
+            AppLog.i(AppLog.Tag.PLAYBACK, "起播视频合并流：${track.title}")
+        } else playOrPending(item, urls)
         viewModelScope.launch {
             val s = settingsStore.settings.first()
             val cover = if (track.coverUrl.isBlank())

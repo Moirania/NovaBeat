@@ -83,6 +83,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.novabeat.music.core.model.SeekStyle
+import com.novabeat.music.core.model.VideoAspect
 import com.novabeat.music.core.model.SourceImportState
 import com.novabeat.music.core.model.ThemeMode
 import com.novabeat.music.core.model.ThemePreset
@@ -809,8 +810,25 @@ fun SettingsSheet(
             }
             item { GroupLabel("B站播放") }
             item { SettingToggle("显示视频画面（音频 + 画面）",
-                "关闭时只取 dash.audio 纯音频；开启时走合并流，在播放页显示画面。切换后重新点歌生效。部分高码率仍需 Cookie。",
+                "关闭时只取 dash.audio 纯音频；开启时优先用合并流，拿不到就拼 dash 的 video+audio，避免黑屏。切换后重新点歌生效。部分高码率仍需 Cookie。",
                 s.biliVideoMode) { vm.setBiliVideoMode(it) } }
+            item {
+                Column(Modifier.fillMaxWidth()) {
+                    Text("视频画面比例", style = MaterialTheme.typography.bodyLarge)
+                    Text("横屏默认 16:9；竖屏（刷视频那种）稿件自动按 9:16 识别，不拉伸。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        VideoAspect.values().forEach { v ->
+                            FilterChip(
+                                selected = s.videoAspect == v,
+                                onClick = { vm.setVideoAspect(v) },
+                                label = { Text(v.label) },
+                            )
+                        }
+                    }
+                }
+            }
             item { Text("搜索框直接输入 BV 号也能展开该视频的全部分 P。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant) }

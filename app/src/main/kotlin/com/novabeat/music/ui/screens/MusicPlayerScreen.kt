@@ -5,6 +5,7 @@ import android.view.SurfaceView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
 import com.novabeat.music.core.model.MusicSource
+import com.novabeat.music.core.model.VideoAspect
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -294,11 +295,20 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                 // B站视频模式：合并流带画面，SurfaceView 覆盖在封面/歌词之上。
                 // 关闭开关或切到别的音源时该层消失，startPlayback 会解绑上一块画面。
                 if (settings.biliVideoMode && track?.source == MusicSource.BILIBILI) {
-                    AndroidView(
-                        factory = { ctx -> SurfaceView(ctx).also { vm.attachVideoSurface(it) } },
-                        update = { sv -> vm.attachVideoSurface(sv) },
-                        modifier = Modifier.fillMaxSize().background(Color.Black),
-                    )
+                    // 横屏稿件本来就是 16:9；竖屏（刷视频那种 9:16）稿件按真实比例给容器，
+                    // 不再用整屏 fillMaxSize 把它压扁或留成全黑。比例由播放器 onVideoSizeChanged 上报。
+                    val ratio by vm.videoRatio.collectAsState()
+                    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        val target = ratio ?: (16f / 9f)
+                        val (w, h) = if (settings.videoAspect.isFill) maxWidth to maxHeight
+                        else if (maxWidth / maxHeight > target) (maxHeight * target) to maxHeight
+                        else maxWidth to (maxWidth / target)
+                        AndroidView(
+                            factory = { ctx -> SurfaceView(ctx).also { vm.attachVideoSurface(it) } },
+                            update = { sv -> vm.attachVideoSurface(sv) },
+                            modifier = Modifier.size(w, h).background(Color.Black),
+                        )
+                    }
                 }
             }
 

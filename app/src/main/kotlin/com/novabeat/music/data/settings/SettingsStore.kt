@@ -14,6 +14,7 @@ import com.novabeat.music.core.model.LyricAnimation
 import com.novabeat.music.core.model.SeekStyle
 import com.novabeat.music.core.model.ThemeMode
 import com.novabeat.music.core.model.ThemePreset
+import com.novabeat.music.core.model.VideoAspect
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -63,6 +64,7 @@ data class UserSettings(
     val customPoolLocal: Boolean = true,   // 把媒体库文件夹里的本地曲目混入池
     val customPoolTracksJson: String = "", // BV / 收藏夹导入并勾选后的本机曲目
     val biliVideoMode: Boolean = false,    // B站视频：false=纯音频 dash.audio，true=合并流带画面
+    val videoAspect: VideoAspect = VideoAspect.AUTO,  // 自适应（横 16:9 / 竖屏自动）/ 铺满裁剪
 )
 
 class SettingsStore(private val context: Context) {
@@ -103,6 +105,7 @@ class SettingsStore(private val context: Context) {
         val CUSTOM_POOL_LOCAL = booleanPreferencesKey("custom_pool_local")
         val CUSTOM_POOL_TRACKS = stringPreferencesKey("custom_pool_tracks")
         val BILI_VIDEO_MODE = booleanPreferencesKey("bili_video_mode")
+        val VIDEO_ASPECT = stringPreferencesKey("video_aspect")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { p ->
@@ -149,6 +152,8 @@ class SettingsStore(private val context: Context) {
             customPoolLocal = p[Keys.CUSTOM_POOL_LOCAL] ?: true,
             customPoolTracksJson = p[Keys.CUSTOM_POOL_TRACKS].orEmpty(),
             biliVideoMode = p[Keys.BILI_VIDEO_MODE] ?: false,
+            videoAspect = runCatching { VideoAspect.valueOf(p[Keys.VIDEO_ASPECT] ?: VideoAspect.AUTO.name) }
+                .getOrDefault(VideoAspect.AUTO),
         )
     }
 
@@ -192,6 +197,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setCustomPoolLocal(v: Boolean) = edit { it[Keys.CUSTOM_POOL_LOCAL] = v }
     suspend fun setCustomPoolTracksJson(v: String) = edit { it[Keys.CUSTOM_POOL_TRACKS] = v }
     suspend fun setBiliVideoMode(v: Boolean) = edit { it[Keys.BILI_VIDEO_MODE] = v }
+    suspend fun setVideoAspect(v: VideoAspect) = edit { it[Keys.VIDEO_ASPECT] = v.name }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit { block(it) }

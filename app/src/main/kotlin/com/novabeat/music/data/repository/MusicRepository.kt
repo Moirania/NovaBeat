@@ -58,6 +58,9 @@ class MusicRepository(
     suspend fun biliParseImport(raw: String) = bilibili.parseImport(raw)
     suspend fun resolveBiliVideoUrl(id: String, cookie: String): List<String> =
         bilibili.resolveVideoUrl(id, cookie)
+    /** fnval=0 无 durl 时取 dash 的 (video, audio) 分离流。 */
+    suspend fun resolveBiliDashPair(id: String, cookie: String): Pair<String, String>? =
+        bilibili.resolveDashPair(id, cookie)
 
     private fun cleanTitle(title: String): String = title
         .substringBefore("(").substringBefore("（")

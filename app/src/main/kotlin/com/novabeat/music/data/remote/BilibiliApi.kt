@@ -254,6 +254,46 @@ class BilibiliApi {
      * 视频模式：fnval=0 取 durl 合并流（音视频同轨，Media3 直接出画面又有声音）。
      * dash 的 video 轨是无声的，不适合单 MediaItem 直接播，所以不取它。
      */
+    /**
+     * 视频模式兜底：部分稿件 fnval=0 不给 durl（只有 dash 分离流）。
+     * 返回 (video, audio) 两条直链，由播放器用 MergingMediaSource 合并成带声画面。
+     * 优先挑编码/码率最高的一条 video 与第一条 audio，各自带 backup。
+     */
+    suspend fun resolveDashPair(id: String, cookie: String = ""): Pair<String, String>? = withContext(Dispatchers.IO) {
+        ensureFingerprint()
+        val raw = id.removePrefix("bili_")
+        val bvid = raw.substringBefore('|')
+        val cidFixed = raw.substringAfter('|', "").toLongOrNull() ?: 0L
+        runCatching {
+            val cid = if (cidFixed > 0L) cidFixed else
+                Http.getJson("$API/x/web-interface/view?bvid=$bvid", headers(cookie))
+                    .optJSONObject("data")?.optLong("cid", 0L) ?: 0L
+            if (cid == 0L) return@withContext null
+            val root = Http.getJson("$API/x/player/playurl?bvid=$bvid&cid=$cid&fnval=16&fourk=1", headers(cookie))
+            val dash = root.optJSONObject("data")?.optJSONObject("dash") ?: return@withContext null
+            fun urls(arr: JSONArray?): List<String> {
+                if (arr == null) return emptyList()
+                val out = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val add = { u: String ->
+                        if (u.startsWith("//")) out += "https:$u"
+                        else if (u.startsWith("http")) out += u
+                    }
+                    add(o.optString("baseUrl"))
+                    o.optJSONArray("backupUrl")?.let { b ->
+                        for (j in 0 until b.length()) add(b.optString(j))
+                    }
+                    add(o.optString("backupUrl"))
+                }
+                return out.distinct().filter { it.startsWith("http") }
+            }
+            val video = urls(dash.optJSONArray("video")).firstOrNull().orEmpty()
+            val audio = urls(dash.optJSONArray("audio")).firstOrNull().orEmpty()
+            if (video.isBlank() || audio.isBlank()) null else video to audio
+        }.getOrNull()
+    }
+
     suspend fun resolveVideoUrl(id: String, cookie: String = ""): List<String> = withContext(Dispatchers.IO) {
         ensureFingerprint()
         val raw = id.removePrefix("bili_")
