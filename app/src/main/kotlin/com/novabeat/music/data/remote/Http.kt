@@ -29,12 +29,14 @@ object Http {
         urlStr: String,
         headers: Map<String, String> = emptyMap(),
         postBody: String? = null,
+        connectMs: Int = 8_000,
+        readMs: Int = 12_000,
     ): String = withContext(Dispatchers.IO) {
         val conn = URL(urlStr).openConnection() as HttpURLConnection
         try {
             conn.requestMethod = if (postBody == null) "GET" else "POST"
-            conn.connectTimeout = 8_000
-            conn.readTimeout = 12_000
+            conn.connectTimeout = connectMs
+            conn.readTimeout = readMs
             conn.setRequestProperty("User-Agent", UA)
             conn.setRequestProperty("Accept", "application/json, text/plain, */*")
             headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }

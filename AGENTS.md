@@ -74,3 +74,14 @@ NovaBeat 为音乐与播客融合的 Android 应用，从零重写，使用 Mate
 - 媒体会话封面必须裁成 320×320 方形再 `putBitmap(ALBUM_ART)`，并同时写 `ALBUM_ART_URI` / `DISPLAY_ICON_URI` / `DISPLAY_TITLE` / `DISPLAY_SUBTITLE`；大图走 Binder 会失败，非方形会被 1:1 媒体卡片裁切。通知渠道用 `IMPORTANCE_DEFAULT` 且关声音/震动，避免被 OEM 折叠进静默通知区。
 - 本地扫描优先使用用户通过 SAF 授权的目录树（`DocumentsContract` 遍历），未指定文件夹时才退回 MediaStore 全盘。
 - 在线接口只使用官方或用户明确提供的地址，并在文档中写明来源与使用限制。
+
+
+## Fix-26.5.20-Alpha.20261203.0 追加契约
+
+- **设置面板反馈**：`ModalBottomSheet` 是独立窗口，主 `Scaffold` 的 `SnackbarHost` 会被完全盖住。面板打开时必须把同一个 `SnackbarHostState` 的宿主渲染在 sheet 内（`Box` + `SnackbarHost(align BottomCenter)`），同时让 `MainScaffold` 的 `snackbarHost` 在 `showSettings` 为 true 时不渲染，保证**单一宿主**，避免两个 host 抢同一条消息。设置页里所有操作的反馈都依赖这条。
+- **音源导入反馈**：导入结果必须由 `SourceImportState` 在面板内持久显示（阶段 + 确定性进度 + 成功/失败原因 + 关闭按钮），**禁止只发 `snack`**。失败要给出具体原因（空文件 / 无权限 / 是脚本不是配置 / 缺 search / search 不是 http），不能笼统写「解析失败」。
+- **.js 音源配置**：走 `JsConfigParser.toJson()`，只做文本规范化（剥注释、抽顶层对象、单引号转双引号、无引号键加引号、去尾逗号），**绝不执行第三方脚本**；含 `function` / `=>` / `require(` / `import` / `fetch(` 等标记要明确回绝。字符串内的 `//`（如 https://）不得被当注释剥掉。多个顶层对象时选含 `search` 的那个。这是客户端设计决策，不是格式规范。
+- **文件选择**：`OpenDocument` 的 MIME 用单值 `*/*`。混合 `["application/json", "*/*"]` 在部分系统文件管理器里只按首项过滤，`.js` 会选不中且不触发回调。SAF 读文本显式 UTF-8、去 BOM，出现 U+FFFD 回退 GBK。
+- **起播延迟**：`startPlayback()` 的调用链里**禁止出现任何 suspend 网络请求**；封面、最近播放、歌词一律在起播后后台补，补到封面用 `PlaybackService.updateCover()` 刷新媒体卡片，不重新 prepare。网易云取流双通道并行、备用平台并行轮询且各自带短超时；`Http.get` 的 `connectMs/readMs` 必须可配；`DefaultHttpDataSource` 设 5s/8s 超时，候选 https 优先，`DefaultLoadControl` 起播缓冲 1.5s。
+- **卡顿问题本版不修**：`StyledSeekBar` 的 `withFrameNanos` 相位、播放页 500ms 进度重组与逐行 ICU 拼音转写保持原状，不要在修延迟时顺手改动。
+

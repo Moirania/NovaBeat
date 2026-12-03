@@ -41,7 +41,10 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
@@ -61,12 +64,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.novabeat.music.core.model.SeekStyle
+import com.novabeat.music.core.model.SourceImportState
 import com.novabeat.music.core.model.ThemeMode
 import com.novabeat.music.core.model.ThemePreset
 import com.novabeat.music.data.remote.BackupMusicApi
@@ -88,9 +93,15 @@ private fun seedColor(hex: String): Color = runCatching {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () -> Unit) {
+fun SettingsSheet(
+    vm: NovaBeatViewModel,
+    onDismiss: () -> Unit,
+    onSponsor: () -> Unit,
+    snackHost: SnackbarHostState,
+) {
     val s by vm.settings.collectAsState()
     val context = LocalContext.current
+    val sheetHeight = (LocalConfiguration.current.screenHeightDp * 0.86f).coerceAtMost(760f).dp
     val avatarLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let {
             runCatching { context.contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
@@ -98,13 +109,15 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
         }
     }
     // 媒体库文件夹：SAF 目录树 + 持久授权，扫描时只遍历用户选中的目录。
-    // 用户导入的公开音源配置（JSON）与本机音频文件。
+    // 用户导入的公开音源配置（.json 严格 JSON / .js 声明式配置）与本机音频文件。
+    // MIME 用单值 */*：混合 MIME 在部分系统文件管理器里只按首项过滤，.js 会选不中。
     val sourceConfigLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        val text = runCatching {
-            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
-        }.getOrDefault("")
-        vm.importCustomSource(text)
+        val name = runCatching {
+            context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0).orEmpty() else "" }.orEmpty()
+        }.getOrDefault(uri.lastPathSegment.orEmpty())
+        vm.importCustomSourceFromUri(uri, name)
     }
     val localAudioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         vm.importLocalFiles(uris)
@@ -125,8 +138,11 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
     var newSourceReferer by remember { mutableStateOf("") }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        LazyColumn(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+        // 把 SnackbarHost 放进 BottomSheet 自己的窗口里，否则主 Scaffold 的 Snackbar
+        // 会被 sheet 完全盖住，设置页里所有反馈看起来都像「没反应」。
+        Box(Modifier.fillMaxWidth().height(sheetHeight)) {
+            LazyColumn(
+            Modifier.fillMaxSize().padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             item { Text("设置", style = MaterialTheme.typography.headlineSmallEmphasized) }
@@ -310,16 +326,20 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
                 }
             }
             item { GroupLabel("自定义音源与本地文件") }
+            if (vm.sourceImport != SourceImportState.IDLE) {
+                item { SourceImportProgress(vm.sourceImport) { vm.dismissSourceImport() } }
+            }
             item {
-                Text("应用不内置未经验证的第三方接口。你可以导入音源配置 JSON 自定公开接口，"
-                    + "或把本机音频文件加进曲库；请求由本机直接发出，可用性由服务方决定。",
+                Text("应用不内置未经验证的第三方接口。可导入 .json 严格配置，或 .js 声明式配置"
+                    + "（只解析对象字面量，不执行脚本）；也可把本机音频加进曲库。"
+                    + "请求由本机直接发出，可用性由服务方决定。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { sourceConfigLauncher.launch(arrayOf("application/json", "*/*")) }) {
-                        Text("导入配置 JSON", maxLines = 1)
+                    Button(onClick = { sourceConfigLauncher.launch(arrayOf("*/*")) }) {
+                        Text("导入音源配置", maxLines = 1)
                     }
                     Button(onClick = { localAudioLauncher.launch(arrayOf("audio/*", "*/*")) }) {
                         Text("导入本机音频", maxLines = 1)
@@ -328,7 +348,7 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { vm.copyText(vm.customSourceTemplate()) }) { Text("复制配置模板") }
+                    TextButton(onClick = { vm.copyText(vm.customSourceTemplate()) }) { Text("复制 JSON 模板") }
                     TextButton(onClick = { showAddSource = !showAddSource }) {
                         Text(if (showAddSource) "收起手动添加" else "手动添加音源")
                     }
@@ -351,7 +371,7 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
                             newSourceName = ""; newSourceUrl = ""; newSourceReferer = ""
                             showAddSource = false
                         }) { Text("添加") }
-                        Text("默认按 data 数组取 name / singer / pic / music 字段；结构不同请用配置 JSON 指定路径与字段名。",
+                        Text("默认按 data 数组取 name / singer / pic / music 字段；结构不同请用 .json 或 .js 配置指定路径与字段名。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -387,9 +407,11 @@ fun SettingsSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit, onSponsor: () ->
                     Text("支持作者", modifier = Modifier.weight(1f))
                 }
             }
-            item { Text("NovaBeat 26.5.20-Alpha.20261203.0 · Material 3 Expressive",
+            item { Text("NovaBeat Fix-26.5.20-Alpha.20261203.0 · Material 3 Expressive",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            item { Spacer(Modifier.height(24.dp)) }
+            item { Spacer(Modifier.height(32.dp)) }
+            }
+            SnackbarHost(snackHost, modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp))
         }
     }
 }
@@ -441,6 +463,48 @@ private fun CustomSeedBlock(s: UserSettings, onApply: (String) -> Unit) {
             }) { Text("应用", maxLines = 1) }
             TextButton(onClick = { hex = ""; onApply("") }) { Text("恢复预设", maxLines = 1) }
         }
+    }
+}
+
+/** 音源导入的确定性进度与结果。放在面板内，不依赖会被遮住的全局 Snackbar。 */
+@Composable
+private fun SourceImportProgress(state: SourceImportState, onDismiss: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                when {
+                    !state.finished -> "正在导入"
+                    state.success -> "导入完成"
+                    else -> "导入失败"
+                },
+                style = MaterialTheme.typography.titleSmall,
+                color = if (state.finished && !state.success) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.weight(1f))
+            Text("${(state.progress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (state.finished) TextButton(onClick = onDismiss) { Text("关闭") }
+        }
+        LinearProgressIndicator(
+            progress = { state.progress },
+            modifier = Modifier.fillMaxWidth(),
+            color = if (state.finished && !state.success) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+        )
+        Text(
+            if (state.finished) state.message else state.stage,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (state.finished && !state.success) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

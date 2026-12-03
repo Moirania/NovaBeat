@@ -17,6 +17,9 @@ import com.novabeat.music.data.remote.NeteaseApi
 import com.novabeat.music.data.settings.UserSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 
 /** 四个音源的统一入口：搜索、地址解析、兜底、封面补齐、歌词、本地扫描。 */
@@ -84,10 +87,17 @@ class MusicRepository(
         val clean = cleanTitle(title)
         if (clean.isBlank()) return@withContext emptyList()
         val platforms = (listOf(s.backupPlatform) + BackupMusicApi.PLATFORMS.map { it.first }).distinct()
-        for (p in platforms) {
-            val u = backup.resolve(clean, 1, p, s.backupBase)
-            if (u.isNotBlank()) return@withContext listOf(Http.playable(u))
-        }
+        // 并行轮询，避免「4 个平台 × 每个慢请求」串行把 9 秒预算吃光。
+        val hit = coroutineScope {
+            platforms.map { p ->
+                async {
+                    runCatching {
+                        backup.resolve(clean, 1, p, s.backupBase, 3_000, 5_000)
+                    }.getOrDefault("")
+                }
+            }.awaitAll()
+        }.firstOrNull { it.isNotBlank() }
+        if (hit != null) return@withContext listOf(Http.playable(hit))
         val query = listOf(clean, artist.substringBefore("/").trim()).filter { it.isNotBlank() }.joinToString(" ")
         val bs = bilibili.search(query, s.biliCookie).take(2)
         for (b in bs) {

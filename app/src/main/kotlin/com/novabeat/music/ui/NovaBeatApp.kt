@@ -180,11 +180,11 @@ fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
                     "podcastPlayer" -> PodcastPlayerScreen(vm) { vm.closePodcastPlayer() }
                     "search" -> SearchScreen(vm) { vm.closeSearch() }
                     "detail" -> PodcastDetailScreen(vm) { vm.closeDetail() }
-                    else -> MainScaffold(vm, snackHost) { showSettings = true }
+                    else -> MainScaffold(vm, snackHost, snackbarVisible = !showSettings) { showSettings = true }
                 }
             }
 
-            if (showSettings) SettingsSheet(vm, { showSettings = false }, { vm.openSponsor() })
+            if (showSettings) SettingsSheet(vm, { showSettings = false }, { vm.openSponsor() }, snackHost)
             if (vm.showQueue) QueueSheet(vm) { vm.closeQueue() }
             if (vm.showAddFeed) AddFeedDialog(vm) { vm.closeAddFeed() }
             if (vm.showAddToPlaylist) AddToPlaylistDialog(vm) { vm.closeAddToPlaylist() }
@@ -210,14 +210,20 @@ fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
 }
 
 @Composable
-private fun MainScaffold(vm: NovaBeatViewModel, snackHost: SnackbarHostState, onSettings: () -> Unit) {
+private fun MainScaffold(
+    vm: NovaBeatViewModel,
+    snackHost: SnackbarHostState,
+    snackbarVisible: Boolean,
+    onSettings: () -> Unit,
+) {
     // 设计决策（非 M3 数值）：用可用宽度切三档；不引入 adaptive artifact 以降低工具链风险。
     val widthDp = LocalConfiguration.current.screenWidthDp
     val compact = widthDp < 600
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
-        snackbarHost = { SnackbarHost(snackHost) },
+        // 设置面板打开时由面板内的 SnackbarHost 接管，避免两个宿主同时观察同一 state 抢消息。
+        snackbarHost = { if (snackbarVisible) SnackbarHost(snackHost) },
         bottomBar = {
             if (compact) {
                 Column {

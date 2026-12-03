@@ -31,6 +31,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.novabeat.music.MainActivity
 import com.novabeat.music.R
@@ -118,6 +119,9 @@ class PlaybackService : Service() {
             .setUserAgent(UA)
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(mapOf("Accept" to "*/*"))
+            // 取流失败时快速切到下一个候选，不让单个死链拖住起播。
+            .setConnectTimeoutMs(5_000)
+            .setReadTimeoutMs(8_000)
         val resolving = ResolvingDataSource.Factory(http) { spec: DataSpec ->
             val host = spec.uri.host.orEmpty()
             val h = mutableMapOf<String, String>()
@@ -133,6 +137,10 @@ class PlaybackService : Service() {
         val dataSource = DefaultDataSource.Factory(this, resolving)
         player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
+            // 起播缓冲从默认 2.5s 降到 1.5s，同时保留足够的播放中缓冲，缩短「点了没声」的等待。
+            .setLoadControl(DefaultLoadControl.Builder()
+                .setBufferDurationsMs(20_000, 50_000, 1_500, 2_000)
+                .build())
             .setAudioAttributes(AudioAttributes.Builder()
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                 .setUsage(C.USAGE_MEDIA).build(), true)
@@ -300,7 +308,8 @@ class PlaybackService : Service() {
     fun play(item: PlayItem, urls: List<String>) {
         candidates = urls.flatMap { raw ->
             val u = Http.playable(raw)
-            listOfNotNull(u, Http.httpsVariant(u))
+            // https 优先：明文直链在 Android 9+ 常被拦截，先试 https 能省一次超时等待。
+            listOfNotNull(Http.httpsVariant(u) ?: u, u)
         }.filter { it.startsWith("http") || it.startsWith("content://") || it.startsWith("file://") }
             .distinct()
         if (candidates.isEmpty()) {
@@ -324,6 +333,13 @@ class PlaybackService : Service() {
         if ((current?.startMs ?: 0L) > 0) player.seekTo(current!!.startMs) else player.seekTo(0L)
         player.play()
         _errors.value = null
+    }
+
+    /** 起播后后台补齐封面时刷新通知与系统媒体卡片，不重新 prepare 播放器。 */
+    fun updateCover(url: String) {
+        if (url.isBlank() || current == null) return
+        current = current!!.copy(coverUrl = url)
+        loadCover(url)
     }
 
     fun togglePlayPause() { if (player.isPlaying) player.pause() else player.play() }

@@ -86,11 +86,13 @@ class BackupMusicApi {
         }
 
     /** 按关键词 + 序号取流；兼容 JSON 根字段、数组首项与纯文本直链。 */
-    suspend fun resolve(keyword: String, index: Int, platform: String = "qq", base: String = DEFAULT_BASE): String =
-        withContext(Dispatchers.IO) {
+    suspend fun resolve(
+        keyword: String, index: Int, platform: String = "qq", base: String = DEFAULT_BASE,
+        connectMs: Int = 8_000, readMs: Int = 12_000,
+    ): String = withContext(Dispatchers.IO) {
             runCatching {
                 val url = base.trimEnd('/') + "/diang?$platform=${Http.encode(keyword)}&n=$index"
-                urlFrom(Http.get(url))
+                urlFrom(Http.get(url, connectMs = connectMs, readMs = readMs))
             }.getOrDefault("")
         }
 

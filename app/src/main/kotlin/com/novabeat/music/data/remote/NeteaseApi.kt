@@ -4,6 +4,10 @@ import android.util.Base64
 import com.novabeat.music.core.model.MusicSource
 import com.novabeat.music.core.model.Track
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.math.BigInteger
@@ -90,7 +94,8 @@ class NeteaseApi {
 
     suspend fun enrichCover(id: String, cookie: String = ""): String = withContext(Dispatchers.IO) {
         runCatching {
-            val raw = Http.get("$BASE/api/song/detail?id=$id&ids=%5B$id%5D", headers(cookie))
+            val raw = Http.get("$BASE/api/song/detail?id=$id&ids=%5B$id%5D", headers(cookie),
+                connectMs = 3_000, readMs = 5_000)
             val arr = JSONObject(raw).optJSONArray("songs") ?: return@withContext ""
             val pic = arr.optJSONObject(0)?.optJSONObject("album")?.optString("picUrl").orEmpty()
             when {
@@ -102,28 +107,41 @@ class NeteaseApi {
     }
 
     suspend fun resolveUrls(id: String, cookie: String = ""): List<String> = withContext(Dispatchers.IO) {
-        val urls = mutableListOf<String>()
-        runCatching {
-            val raw = Http.get("$BASE/api/song/url?id=$id&br=320000", headers(cookie))
+        // 两条取流通道并行，且各自带短超时；任一先拿到可播直链就立刻返回，
+        // 不再串行等满「8s connect + 12s read」× 2。
+        fun parse(raw: String): List<String> {
+            val out = mutableListOf<String>()
             JSONObject(raw).optJSONArray("data")?.let { arr ->
                 for (i in 0 until arr.length()) {
                     val u = arr.optJSONObject(i)?.optString("url").orEmpty()
-                    if (u.startsWith("http")) urls += Http.https(u)
+                    if (u.startsWith("http")) out += Http.https(u)
                 }
             }
+            return out.distinct().filter { it.startsWith("http") }
         }
-        runCatching {
-            val p = JSONObject().put("ids", "[$id]").put("br", 320000)
-            val (params, sec) = weapi(p)
-            val raw = Http.get("$BASE/weapi/song/enhance/player/url?csrf_token=", headers(cookie), params + sec)
-            JSONObject(raw).optJSONArray("data")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val u = arr.optJSONObject(i)?.optString("url").orEmpty()
-                    if (u.startsWith("http")) urls += Http.https(u)
-                }
+        coroutineScope {
+            val a = async {
+                runCatching {
+                    parse(Http.get("$BASE/api/song/url?id=$id&br=320000", headers(cookie),
+                        connectMs = 4_000, readMs = 6_000))
+                }.getOrDefault(emptyList())
             }
+            val b = async {
+                runCatching {
+                    val p = JSONObject().put("ids", "[$id]").put("br", 320000)
+                    val (params, sec) = weapi(p)
+                    parse(Http.get("$BASE/weapi/song/enhance/player/url?csrf_token=",
+                        headers(cookie), params + sec, connectMs = 4_000, readMs = 6_000))
+                }.getOrDefault(emptyList())
+            }
+            val first = select<List<String>> { a.onAwait { it }; b.onAwait { it } }
+            if (first.isNotEmpty()) {
+                a.cancel(); b.cancel()
+                return@coroutineScope first
+            }
+            val rest = if (a.isCompleted) b.await() else a.await()
+            return@coroutineScope (first + rest).distinct()
         }
-        urls.distinct().filter { it.startsWith("http") }
     }
 
     suspend fun lyric(id: String, cookie: String = ""): String = withContext(Dispatchers.IO) {

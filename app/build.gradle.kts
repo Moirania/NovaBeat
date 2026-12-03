@@ -12,8 +12,8 @@ android {
         applicationId = "com.novabeat.music"
         minSdk = 28
         targetSdk = 37
-        versionCode = 17
-        versionName = "26.5.20-Alpha.20261203.0"
+        versionCode = 18
+        versionName = "Fix-26.5.20-Alpha.20261203.0"
     }
 
     signingConfigs {
