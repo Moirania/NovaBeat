@@ -372,7 +372,10 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 reasons += why; AppLog.e("MF.IMPORT", why); return@forEachIndexed
             }
             val script = res.body
-            if (script.length < 200 || !script.contains(Regex("module\.exports|exports\.|function|=>|const|var"))) {
+            val looksJs = script.contains("module.exports") || script.contains("exports.") ||
+                script.contains("function") || script.contains("=>") ||
+                script.contains("const ") || script.contains("var ")
+            if (script.length < 200 || !looksJs) {
                 val why = "${e.name}：内容不像 JS（${script.length} 字节）${script.take(60)}"
                 reasons += why; AppLog.e("MF.IMPORT", why); return@forEachIndexed
             }
