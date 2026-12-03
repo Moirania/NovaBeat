@@ -11,6 +11,10 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.provider.Settings
 import android.graphics.BitmapFactory
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -88,6 +92,7 @@ import com.novabeat.music.data.settings.UserSettings
 import com.novabeat.music.core.log.AppLog
 import com.novabeat.music.ui.MfTestState
 import com.novabeat.music.ui.NovaBeatViewModel
+import com.novabeat.music.ui.QrKind
 import com.novabeat.music.ui.components.TrackRow
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.VolumeUp
@@ -148,6 +153,9 @@ fun SettingsSheet(
         ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         uri?.let { vm.exportDebugLog(it) }
     }
+    // YouTube Music 网页登录：用户在内嵌 WebView 里完成登录后，读取该域 Cookie 存本机。
+    var showYtWeb by remember { mutableStateOf(false) }
+    var ytCookieInput by remember { mutableStateOf("") }
     var newSourceName by remember { mutableStateOf("") }
     var newSourceUrl by remember { mutableStateOf("") }
     var newSourceReferer by remember { mutableStateOf("") }
@@ -326,6 +334,97 @@ fun SettingsSheet(
                     }
                 }
             }
+            item { GroupLabel("账号登录（扫码）") }
+            item {
+                Text("扫码登录后 Cookie 只保存在本机，用于按你自己的账号权限取流。"
+                    + "登录逻辑移植自 NeriPlayer（GPL-3.0），不上传任何凭据。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { vm.startQrLogin(QrKind.NETEASE) }) { Text("网易云扫码登录", maxLines = 1) }
+                    Button(onClick = { vm.startQrLogin(QrKind.BILIBILI) }) { Text("B站扫码登录", maxLines = 1) }
+                }
+            }
+            item {
+                Text("已登录：" + buildString {
+                    if (s.neteaseCookie.isNotBlank()) append("网易云 ")
+                    if (s.biliCookie.isNotBlank()) append("B站 ")
+                    if (isEmpty()) append("无（可继续手动填 Cookie）")
+                }, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            item { GroupLabel("YouTube Music 登录") }
+            item {
+                Text("网页登录后读取该域 Cookie 存本机；也可手动粘贴 Cookie（支持 cookie: 开头的请求头）。"
+                    + "Cookie 只用于你自己的账号会话请求，不上传、不写日志。"
+                    + "注意：该地区若无法访问 music.youtube.com，此音源不可用。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { showYtWeb = !showYtWeb }) {
+                        Text(if (showYtWeb) "收起网页" else "打开网页登录", maxLines = 1)
+                    }
+                    if (showYtWeb) {
+                        Button(onClick = {
+                            val cookie = CookieManager.getInstance()
+                                .getCookie("https://music.youtube.com").orEmpty()
+                            vm.saveYtWebViewCookie(cookie)
+                            showYtWeb = false
+                        }) { Text("保存登录状态", maxLines = 1) }
+                    }
+                }
+            }
+            if (showYtWeb) {
+                item {
+                    AndroidView(
+                        modifier = Modifier.fillMaxWidth().height(420.dp),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.userAgentString =
+                                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                                        "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+                                CookieManager.getInstance().setAcceptCookie(true)
+                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                                webViewClient = WebViewClient()
+                                loadUrl("https://music.youtube.com/")
+                            }
+                        },
+                        update = { },
+                    )
+                }
+            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = ytCookieInput, onValueChange = { ytCookieInput = it },
+                        label = { Text("手动粘贴 Cookie / 请求头") },
+                        minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { vm.importYtCookie(ytCookieInput); ytCookieInput = "" }) {
+                            Text("导入 Cookie", maxLines = 1)
+                        }
+                        TextButton(onClick = { vm.setYtCookie("") }) { Text("清除", maxLines = 1) }
+                    }
+                    Text(if (s.ytCookie.isNotBlank()) "已保存 YouTube Music Cookie（本机）" else "未登录",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            item { GroupLabel("自建音乐服务器（Subsonic / Navidrome）") }
+            item {
+                Text("填自己的服务器地址和账号；检索走 search3、取流走 stream，凭据只发给该地址。"
+                    + "NeriPlayer 用的是自研服务器协议，未逐文件移植，这里按公开 Subsonic 协议实现同类能力。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            item { ServerConfigBlock(s, vm) }
             item { GroupLabel("音源配置") }
             item { Field("网易云 Cookie（可选）", s.neteaseCookie, "仅保存在本机") { vm.setNeteaseCookie(it) } }
             item { Field("哔哩哔哩 SESSDATA（可选）", s.biliCookie, "提高音频码率") { vm.setBiliCookie(it) } }
@@ -602,12 +701,71 @@ fun SettingsSheet(
                     Text("支持作者", modifier = Modifier.weight(1f))
                 }
             }
-            item { Text("NovaBeat Fix-26.5.20-Alpha.20261203.0 · Material 3 Expressive",
+            item { Text("NovaBeat Fix-26.5.20-Alpha.20261203.1 · Material 3 Expressive",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item {
+                Text("本产品使用了 NeriPlayer 的登录源码（GPL-3.0）。"
+                    + "项目：https://github.com/cwuom/NeriPlayer · 原作者：cwuom / ouom。"
+                    + "NeriPlayer 及原作者不为本项目提供背书、认证或担保。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             item { Spacer(Modifier.height(32.dp)) }
+            }
+            if (vm.qrKind != null) {
+                AlertDialog(
+                    onDismissRequest = { vm.cancelQrLogin() },
+                    title = { Text(if (vm.qrKind == QrKind.NETEASE) "网易云扫码登录" else "B站扫码登录") },
+                    text = {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.fillMaxWidth()) {
+                            vm.qrBitmap?.let { bmp ->
+                                Image(bitmap = bmp.asImageBitmap(), contentDescription = "登录二维码",
+                                    modifier = Modifier.size(220.dp))
+                            } ?: LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(12.dp))
+                            Text(vm.qrStatus, style = MaterialTheme.typography.bodyMedium)
+                            if (vm.qrDone) {
+                                Spacer(Modifier.height(6.dp))
+                                Text("关闭后重新搜索即可用账号权限取流",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { vm.refreshQrLogin() }) { Text("刷新二维码", maxLines = 1) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { vm.cancelQrLogin() }) { Text(if (vm.qrDone) "完成" else "取消", maxLines = 1) }
+                    },
+                )
             }
             SnackbarHost(snackHost, modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp))
         }
+    }
+}
+
+@Composable
+private fun ServerConfigBlock(s: UserSettings, vm: NovaBeatViewModel) {
+    var url by remember(s.serverUrl) { mutableStateOf(s.serverUrl) }
+    var user by remember(s.serverUser) { mutableStateOf(s.serverUser) }
+    var pass by remember(s.serverPass) { mutableStateOf(s.serverPass) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedTextField(value = url, onValueChange = { url = it },
+            label = { Text("服务器地址，如 https://nas.example.com") },
+            singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = user, onValueChange = { user = it },
+            label = { Text("用户名") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = pass, onValueChange = { pass = it },
+            label = { Text("密码") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Button(onClick = {
+            vm.setServerUrl(url.trim()); vm.setServerUser(user.trim()); vm.setServerPass(pass)
+        }) { Text("保存服务器配置", maxLines = 1) }
+        Text(if (s.serverUrl.isNotBlank()) "已配置：${s.serverUrl}" else "未配置",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
     }
 }
 

@@ -52,6 +52,17 @@ import com.novabeat.music.service.PlayItem
 import com.novabeat.music.service.PlaybackService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import android.graphics.Bitmap
+import com.novabeat.music.data.auth.BiliQrLoginClient
+import com.novabeat.music.data.remote.YtMusicApi
+import com.novabeat.music.data.auth.NeteaseQrLoginClient
+import com.novabeat.music.data.auth.QrBitmap
+import com.novabeat.music.data.auth.NeteaseQrLoginSession
+import com.novabeat.music.data.auth.BiliQrLoginSession
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -68,6 +79,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.random.Random
+
+enum class QrKind { NETEASE, BILIBILI }
 
 class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     private val graph = AppGraph.get(app)
@@ -91,6 +104,111 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     private val fallbackTried = HashSet<String>()
     /** 本次启动内已确认播放失败的直链（按去协议的 key 存，http/https 变体一并排除）。 */
     private val failedUrls = HashSet<String>()
+
+    // ---- 扫码登录（源码移植自 NeriPlayer，GPL-3.0）----
+    var qrKind by mutableStateOf<QrKind?>(null); private set
+    var qrBitmap by mutableStateOf<Bitmap?>(null); private set
+    var qrStatus by mutableStateOf(""); private set
+    var qrDone by mutableStateOf(false); private set
+    private var qrJob: Job? = null
+
+    private fun cookieHeader(cookies: Map<String, String>): String =
+        cookies.entries.filter { it.key.isNotBlank() && it.value.isNotBlank() }
+            .joinToString("; ") { "${it.key}=${it.value}" }
+
+    /** 生成二维码并轮询；Cookie 只写本机 DataStore，不上传、不写日志。 */
+    fun startQrLogin(kind: QrKind) {
+        qrJob?.cancel()
+        qrKind = kind
+        qrDone = false
+        qrBitmap = null
+        qrStatus = "正在生成二维码…"
+        AppLog.i("AUTH", "开始扫码登录 $kind")
+        qrJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (kind == QrKind.NETEASE) {
+                    val client = NeteaseQrLoginClient(getApplication())
+                    val session: NeteaseQrLoginSession = withTimeoutOrNull(15_000) {
+                        runCatching { client.createSession() }.getOrNull()
+                    } ?: run { withContext(Dispatchers.Main) { qrStatus = "生成二维码失败，检查网络后重试" }; return@launch }
+                    withContext(Dispatchers.Main) {
+                        qrBitmap = QrBitmap.create(session.qrContent)
+                        qrStatus = "请用网易云 App 扫码"
+                    }
+                    val deadline = System.currentTimeMillis() + 180_000
+                    while (isActive && System.currentTimeMillis() < deadline) {
+                        delay(1_500)
+                        val r = runCatching { client.checkLogin(session) }.getOrNull() ?: continue
+                        when (r.code) {
+                            803 -> {
+                                val header = cookieHeader(r.cookies)
+                                if (header.isBlank()) { withContext(Dispatchers.Main) { qrStatus = "登录成功但没拿到 Cookie，请重试" }; continue }
+                                settingsStore.setNeteaseCookie(header)
+                                withContext(Dispatchers.Main) {
+                                    qrDone = true
+                                    qrStatus = "网易云登录成功，Cookie 已保存到本机"
+                                    snack = "网易云已登录，受限曲目现在可用账号权限取流"
+                                }
+                                AppLog.i("AUTH", "网易云扫码登录成功，cookie keys=${r.cookies.keys}")
+                                return@launch
+                            }
+                            800 -> { withContext(Dispatchers.Main) { qrStatus = "二维码已过期，点「刷新二维码」" }; return@launch }
+                            801 -> withContext(Dispatchers.Main) { qrStatus = "等待扫码…" }
+                            802 -> withContext(Dispatchers.Main) { qrStatus = "已扫码，请在手机上确认" }
+                        }
+                    }
+                    withContext(Dispatchers.Main) { if (!qrDone) qrStatus = "登录超时，点「刷新二维码」" }
+                } else {
+                    val client = BiliQrLoginClient()
+                    val session: BiliQrLoginSession = withTimeoutOrNull(15_000) {
+                        runCatching { client.createSession() }.getOrNull()
+                    } ?: run { withContext(Dispatchers.Main) { qrStatus = "生成二维码失败，检查网络后重试" }; return@launch }
+                    withContext(Dispatchers.Main) {
+                        qrBitmap = QrBitmap.create(session.qrContent)
+                        qrStatus = "请用哔哩哔哩 App 扫码"
+                    }
+                    val deadline = System.currentTimeMillis() + 180_000
+                    while (isActive && System.currentTimeMillis() < deadline) {
+                        delay(1_500)
+                        val r = runCatching { client.checkLogin(session) }.getOrNull() ?: continue
+                        when (r.code) {
+                            0 -> {
+                                val header = cookieHeader(r.cookies)
+                                settingsStore.setBiliCookie(header)
+                                withContext(Dispatchers.Main) {
+                                    qrDone = true
+                                    qrStatus = "B站登录成功，Cookie 已保存到本机"
+                                    snack = "B站已登录，音频取流可用账号权限"
+                                }
+                                AppLog.i("AUTH", "B站扫码登录成功，cookie keys=${r.cookies.keys}")
+                                return@launch
+                            }
+                            86038 -> { withContext(Dispatchers.Main) { qrStatus = "二维码已过期，点「刷新二维码」" }; return@launch }
+                            86090 -> withContext(Dispatchers.Main) { qrStatus = "已扫码，请在手机上确认" }
+                            86101 -> withContext(Dispatchers.Main) { qrStatus = "等待扫码…" }
+                            else -> AppLog.d("AUTH", "B站扫码状态 code=${r.code} ${r.message}")
+                        }
+                    }
+                    withContext(Dispatchers.Main) { if (!qrDone) qrStatus = "登录超时，点「刷新二维码」" }
+                }
+            } catch (e: Exception) {
+                AppLog.e("AUTH", "扫码登录异常：${e.message}")
+                withContext(Dispatchers.Main) { qrStatus = "登录出错：${e.message?.take(60).orEmpty()}" }
+            }
+        }
+    }
+
+    fun cancelQrLogin() {
+        qrJob?.cancel()
+        qrJob = null
+        qrKind = null
+        qrBitmap = null
+        qrStatus = ""
+        qrDone = false
+        AppLog.i("AUTH", "取消扫码登录")
+    }
+
+    fun refreshQrLogin() { qrKind?.let { startQrLogin(it) } }
     private fun urlKey(u: String): String = u.trim()
         .removePrefix("https://").removePrefix("http://").trimEnd('/')
     /** 用户看得见的播放错误；非空时播放页显示「重试」。 */
@@ -645,6 +763,27 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     fun setAvatarUri(v: String) = viewModelScope.launch { settingsStore.setAvatarUri(v) }
     fun setNeteaseCookie(v: String) = viewModelScope.launch { settingsStore.setNeteaseCookie(v) }
     fun setBiliCookie(v: String) = viewModelScope.launch { settingsStore.setBiliCookie(v) }
+    fun setYtCookie(v: String) = viewModelScope.launch { settingsStore.setYtCookie(v) }
+    fun setServerUrl(v: String) = viewModelScope.launch { settingsStore.setServerUrl(v) }
+    fun setServerUser(v: String) = viewModelScope.launch { settingsStore.setServerUser(v) }
+    fun setServerPass(v: String) = viewModelScope.launch { settingsStore.setServerPass(v) }
+
+    /** 手动粘贴 YouTube Music Cookie：按 NeriPlayer 的字段口径清洗后存本机。 */
+    fun importYtCookie(raw: String) = viewModelScope.launch {
+        val c = YtMusicApi().parseCookie(raw)
+        if (c.isBlank()) { snack = "没识别出 Cookie，粘贴 cookie: 开头那一行或分号分隔的键值"; return@launch }
+        settingsStore.setYtCookie(c)
+        snack = "YouTube Music Cookie 已保存到本机"
+        AppLog.i("AUTH", "手动导入 YT Music Cookie（不记录内容）")
+    }
+
+    /** WebView 登录拿到的 Cookie 写回本机，不写日志。 */
+    fun saveYtWebViewCookie(cookie: String) = viewModelScope.launch {
+        if (cookie.isBlank()) { snack = "没读到 Cookie，确认已在页面里登录"; return@launch }
+        settingsStore.setYtCookie(cookie)
+        snack = "YouTube Music 登录成功，Cookie 已保存到本机"
+        AppLog.i("AUTH", "WebView 登录得到 YT Music Cookie（不记录内容）")
+    }
     fun setBackupBase(v: String) = viewModelScope.launch { settingsStore.setBackupBase(v) }
     fun setBackupPlatform(v: String) = viewModelScope.launch { settingsStore.setBackupPlatform(v) }
     fun setLyricLayout(v: LyricLayout) = viewModelScope.launch { settingsStore.setLyricLayout(v) }
@@ -988,7 +1127,9 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                             }
                         }
                         null -> (music.search(null, k, s) + music.searchCustom(customSources, k)
-                            + runCatching { mfApi.search(k) }.getOrDefault(emptyList()))
+                            + runCatching { mfApi.search(k) }.getOrDefault(emptyList())
+                            + if (s.ytCookie.isNotBlank()) runCatching { music.search(MusicSource.YOUTUBE, k, s) }.getOrDefault(emptyList()) else emptyList()
+                            + if (s.serverUrl.isNotBlank()) runCatching { music.search(MusicSource.SERVER, k, s) }.getOrDefault(emptyList()) else emptyList())
                             .distinctBy { it.id }
                         else -> music.search(selectedSource, k, s)
                     }
@@ -1005,16 +1146,39 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 else {
                     enrichCovers(k, results, s)
-                    // 插件结果后台预取真实直链：列表里点开即播，避免「搜得到听不了」。
-                    val need = results.filter {
-                        it.source == MusicSource.MUSICFREE && !playableDirect(it)
-                    }.take(10)
+                    // 点开即播：结果一出来就后台把前 12 条的真实直链取好，
+                    // 点歌时 playTrack 命中 direct / resolvedCache，零网络等待直接出声。
+                    // 并发限 4，避免一次搜索打出几十个请求被平台限流。
+                    val need = results.filter { !playableDirect(it) }.take(12)
                     if (need.isNotEmpty()) viewModelScope.launch {
+                        val sem = Semaphore(4)
                         val pre = coroutineScope {
-                            need.map { t -> async { runCatching { mfApi.preResolve(t) }.getOrDefault(t) } }.awaitAll()
+                            need.map { t -> async {
+                                sem.withPermit {
+                                    val u = withTimeoutOrNull(6_000) {
+                                        when (t.source) {
+                                            MusicSource.MUSICFREE -> runCatching { mfApi.preResolve(t) }.getOrDefault(t).url
+                                            MusicSource.CUSTOM -> runCatching {
+                                                music.resolveCustom(t.copy(url = ""), customSources)
+                                            }.getOrDefault(emptyList()).firstOrNull().orEmpty()
+                                            else -> runCatching {
+                                                music.resolveUrls(t.copy(url = ""), s)
+                                            }.getOrDefault(emptyList()).firstOrNull().orEmpty()
+                                        }
+                                    }.orEmpty()
+                                    t.id to u
+                                }
+                            } }.awaitAll()
                         }
-                        val byId = pre.associateBy { it.id }
-                        searchResults = searchResults.map { byId[it.id] ?: it }
+                        pre.forEach { (id, u) ->
+                            if (u.isNotBlank() && urlKey(u) !in failedUrls) resolvedCache[id] = listOf(u)
+                        }
+                        val byId = pre.toMap()
+                        searchResults = searchResults.map { t ->
+                            byId[t.id]?.takeIf { it.isNotBlank() }?.let { t.copy(url = it) } ?: t
+                        }
+                        AppLog.i(AppLog.Tag.SEARCH,
+                            "预取直链 ${pre.count { it.second.isNotBlank() }}/${pre.size} 条：列表内点歌可直接起播")
                     }
                 }
             } finally { searching = false }

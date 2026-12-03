@@ -43,7 +43,10 @@ object Http {
             headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
             if (postBody != null) {
                 conn.doOutput = true
-                conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                // 调用方传了 Content-Type 就尊重它：Innertube 需要 application/json。
+                if (!headers.keys.any { it.equals("Content-Type", ignoreCase = true) }) {
+                    conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                }
                 conn.outputStream.use { it.write(postBody.toByteArray(Charsets.UTF_8)) }
             }
             val code = conn.responseCode

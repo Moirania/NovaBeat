@@ -12,8 +12,8 @@ android {
         applicationId = "com.novabeat.music"
         minSdk = 28
         targetSdk = 37
-        versionCode = 18
-        versionName = "Fix-26.5.20-Alpha.20261203.0"
+        versionCode = 19
+        versionName = "Fix-26.5.20-Alpha.20261203.1"
     }
 
     signingConfigs {
@@ -83,4 +83,8 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.gson)
     implementation(libs.androidx.media)
+    // NeriPlayer 登录源码移植所需：OkHttp(CookieJar) / zxing(二维码) / Brotli(响应解压)
+    implementation(libs.okhttp)
+    implementation(libs.zxing.core)
+    implementation(libs.brotli.dec)
 }

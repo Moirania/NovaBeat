@@ -15,6 +15,8 @@ import com.novabeat.music.data.remote.BilibiliApi
 import com.novabeat.music.data.remote.CustomSourceApi
 import com.novabeat.music.data.remote.Http
 import com.novabeat.music.data.remote.NeteaseApi
+import com.novabeat.music.data.remote.YtMusicApi
+import com.novabeat.music.data.remote.SubsonicApi
 import com.novabeat.music.data.settings.UserSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -32,6 +34,8 @@ class MusicRepository(
     private val backup: BackupMusicApi,
 ) {
     private val customApi = CustomSourceApi()
+    private val ytMusic = YtMusicApi()
+    private val subsonic = SubsonicApi()
 
     suspend fun searchCustom(sources: List<CustomSource>, keyword: String): List<Track> = withContext(Dispatchers.IO) {
         sources.flatMap { runCatching { customApi.search(it, keyword) }.getOrDefault(emptyList()) }
@@ -60,6 +64,9 @@ class MusicRepository(
                 MusicSource.BACKUP -> backup.search(keyword, s.backupPlatform, s.backupBase)
                 MusicSource.CUSTOM -> emptyList() // 由 ViewModel 用已导入的配置单独检索
                 MusicSource.MUSICFREE -> emptyList() // 由 ViewModel 走 MfPluginApi 检索
+                MusicSource.YOUTUBE -> ytMusic.search(keyword, s.ytCookie)
+                MusicSource.SERVER -> subsonic.search(keyword,
+                    SubsonicApi.Config(s.serverUrl, s.serverUser, s.serverPass))
                 null -> {
                     val n = async { netease.search(keyword, s.neteaseCookie) }
                     val b = async { bilibili.search(keyword, s.biliCookie) }
@@ -83,6 +90,9 @@ class MusicRepository(
             MusicSource.LOCAL -> listOf(track.url)
             MusicSource.CUSTOM -> emptyList() // 由 ViewModel 传入配置后调用 resolveCustom
             MusicSource.MUSICFREE -> emptyList() // 由 ViewModel 走 MfPluginApi 取流
+            MusicSource.YOUTUBE -> ytMusic.resolveUrls(track.id, s.ytCookie)
+            MusicSource.SERVER -> subsonic.resolveUrls(track.id,
+                SubsonicApi.Config(s.serverUrl, s.serverUser, s.serverPass))
         }.map { Http.playable(it) }.filter { it.isNotBlank() }
     }
 

@@ -4,7 +4,10 @@ import androidx.compose.ui.graphics.Color
 
 enum class Destination(val label: String) { HOME("首页"), DISCOVER("发现"), PODCAST("播客"), LIBRARY("音乐库") }
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
-enum class MusicSource(val label: String) { LOCAL("本地"), NETEASE("网易云"), BILIBILI("B站"), BACKUP("备用"), CUSTOM("自定义"), MUSICFREE("插件") }
+enum class MusicSource(val label: String) {
+    LOCAL("本地"), NETEASE("网易云"), BILIBILI("B站"), BACKUP("备用"),
+    CUSTOM("自定义"), MUSICFREE("插件"), YOUTUBE("YT Music"), SERVER("自建服务器")
+}
 enum class RepeatMode { OFF, ALL, ONE }
 enum class LibraryTab(val label: String) {
     LIKED("我喜欢的歌曲"), PLAYLISTS("我的歌单"), SUBSCRIPTIONS("播客订阅"),

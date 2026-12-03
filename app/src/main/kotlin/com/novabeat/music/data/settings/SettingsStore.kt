@@ -35,6 +35,11 @@ data class UserSettings(
     val sleepMinutes: Int = 0,
     val neteaseCookie: String = "",
     val biliCookie: String = "",
+    // 27.5.20-Alpha.20261203.1：YouTube Music 与自建服务器账号（只存本机）。
+    val ytCookie: String = "",
+    val serverUrl: String = "",
+    val serverUser: String = "",
+    val serverPass: String = "",
     val backupBase: String = "http://qqfun.cn/api/",
     val backupPlatform: String = "qq",
     val lastDeviceName: String = "本设备",
@@ -65,6 +70,10 @@ class SettingsStore(private val context: Context) {
         val SLEEP = intPreferencesKey("sleep_minutes")
         val NETEASE = stringPreferencesKey("netease_cookie")
         val BILI = stringPreferencesKey("bili_cookie")
+        val YT = stringPreferencesKey("yt_cookie")
+        val SERVER_URL = stringPreferencesKey("server_url")
+        val SERVER_USER = stringPreferencesKey("server_user")
+        val SERVER_PASS = stringPreferencesKey("server_pass")
         val BACKUP = stringPreferencesKey("backup_base")
         val BACKUP_PLATFORM = stringPreferencesKey("backup_platform")
         val DEVICE = stringPreferencesKey("last_device")
@@ -93,6 +102,10 @@ class SettingsStore(private val context: Context) {
             sleepMinutes = p[Keys.SLEEP] ?: 0,
             neteaseCookie = p[Keys.NETEASE].orEmpty(),
             biliCookie = p[Keys.BILI].orEmpty(),
+            ytCookie = p[Keys.YT].orEmpty(),
+            serverUrl = p[Keys.SERVER_URL].orEmpty(),
+            serverUser = p[Keys.SERVER_USER].orEmpty(),
+            serverPass = p[Keys.SERVER_PASS].orEmpty(),
             backupBase = p[Keys.BACKUP] ?: "http://qqfun.cn/api/",
             backupPlatform = p[Keys.BACKUP_PLATFORM] ?: "qq",
             lastDeviceName = p[Keys.DEVICE] ?: "本设备",
@@ -125,6 +138,10 @@ class SettingsStore(private val context: Context) {
     suspend fun setSleep(minutes: Int) = edit { it[Keys.SLEEP] = minutes }
     suspend fun setNeteaseCookie(value: String) = edit { it[Keys.NETEASE] = value }
     suspend fun setBiliCookie(value: String) = edit { it[Keys.BILI] = value }
+    suspend fun setYtCookie(value: String) = edit { it[Keys.YT] = value }
+    suspend fun setServerUrl(value: String) = edit { it[Keys.SERVER_URL] = value }
+    suspend fun setServerUser(value: String) = edit { it[Keys.SERVER_USER] = value }
+    suspend fun setServerPass(value: String) = edit { it[Keys.SERVER_PASS] = value }
     suspend fun setBackupBase(value: String) = edit { it[Keys.BACKUP] = value }
     suspend fun setBackupPlatform(value: String) = edit { it[Keys.BACKUP_PLATFORM] = value }
     suspend fun setDevice(value: String) = edit { it[Keys.DEVICE] = value }
