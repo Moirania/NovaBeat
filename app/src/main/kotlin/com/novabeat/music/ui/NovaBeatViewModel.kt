@@ -43,6 +43,8 @@ import com.novabeat.music.data.remote.MfPlugin
 import com.novabeat.music.data.remote.MfPluginApi
 import com.novabeat.music.data.remote.MfPluginHost
 import com.novabeat.music.data.remote.MfPluginStore
+import com.novabeat.music.data.remote.MfFetch
+import com.novabeat.music.core.log.AppLog
 import com.novabeat.music.data.settings.LyricLayout
 import com.novabeat.music.data.settings.UserSettings
 import com.novabeat.music.di.AppGraph
@@ -135,6 +137,9 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     var mfSubUrl by mutableStateOf(MfPluginStore.SUBSCRIPTION_URL); private set
     fun dismissSourceImportMf() { mfImport = SourceImportState.IDLE }
     fun updateMfSubUrl(v: String) { mfSubUrl = v }
+    /** 连接测试的逐项结果；不依赖 Snackbar，直接显示在设置面板里。 */
+    var mfTest by mutableStateOf(MfTestState.IDLE); private set
+    fun dismissMfTest() { mfTest = MfTestState.IDLE }
     /** 冷启动自动推荐：进入首页就有一批带直链、点开即播的曲目，不需要手动搜索。 */
     var recommendations by mutableStateOf<List<Track>>(emptyList()); private set
     var recommendLoading by mutableStateOf(false); private set
@@ -206,6 +211,9 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             mfPlugins = mfStore.all()
+            // 旧版导入的插件记录可能 methods 为空（当时导出探测不全），启动时重新装载补全，
+            // 否则这些插件会被当成「没装好」，表现就是导入成功却搜不到歌。
+            refreshMfPlugins()
             // 首次打开提示导入音源；已接受过声明则直接生成推荐。
             showMfAgreement = !mfStore.agreementAccepted()
             refreshRecommendations()
@@ -275,6 +283,35 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 重新装载已保存的插件，补全 methods / platform，顺手预热 WebView。 */
+    private suspend fun refreshMfPlugins() {
+        val all = withContext(Dispatchers.IO) { mfStore.all() }
+        AppLog.i("MF", "启动检查 ${all.size} 个已存插件")
+        all.filter { it.enabled }.forEach { p ->
+            val script = withContext(Dispatchers.IO) { mfStore.script(p.id) }.orEmpty()
+            if (script.isBlank()) return@forEach
+            val r = runCatching { mfHost.load(p.id, script, timeoutMs = 10_000) }.getOrNull()
+            val meta = r?.getOrNull()
+            if (meta != null) {
+                val m = runCatching { JSONObject(meta) }.getOrDefault(JSONObject())
+                val a = m.optJSONArray("methods") ?: org.json.JSONArray()
+                val methods = (0 until a.length()).map { a.optString(it) }
+                if (methods.isNotEmpty() && methods != p.methods) {
+                    withContext(Dispatchers.IO) {
+                        mfStore.save(p.copy(
+                            platform = m.optString("platform").ifBlank { p.platform },
+                            methods = methods,
+                        ), script)
+                    }
+                }
+                AppLog.i("MF", "预热 ${p.name}：${methods.size} 个方法")
+            } else {
+                AppLog.w("MF", "${p.name} 预热失败：${r?.exceptionOrNull()?.message?.take(100)}")
+            }
+        }
+        mfPlugins = withContext(Dispatchers.IO) { mfStore.all() }
+    }
+
     // ---- MusicFree 插件订阅 ----
     fun openMfAgreement() { showMfAgreement = true }
     fun closeMfAgreement() { showMfAgreement = false }
@@ -293,50 +330,22 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             return@launch
         }
         mfImport = SourceImportState.running(0.06f, "拉取订阅索引")
-        val raw = withContext(Dispatchers.IO) {
-            runCatching { Http.get(url) }.getOrDefault("")
-        }
-        if (raw.isBlank()) {
+        AppLog.i("MF.IMPORT", "开始导入订阅：$url")
+        val res = MfFetch.get(url)
+        if (!res.ok) {
+            val why = res.error.ifBlank { "HTTP ${res.code}，响应 ${res.body.length} 字节" }
+            AppLog.e("MF.IMPORT", "索引失败：$why；body=${res.body.take(120)}")
             mfImport = SourceImportState.done(false,
-                "索引拉取失败：检查网络，或稍后重试；也能改用「手动粘贴索引内容」")
+                "索引拉取失败：$why。可点「连接测试」看具体环节，或改用「手动粘贴索引内容」")
             return@launch
         }
-        val sub = MfPluginStore.parseSubscription(raw)
+        val sub = MfPluginStore.parseSubscription(res.body)
         if (sub.entries.isEmpty()) {
+            AppLog.e("MF.IMPORT", "索引解析不出插件：${res.body.take(160)}")
             mfImport = SourceImportState.done(false, "索引里没有可用插件，或不是 MusicFree plugins.json 格式")
             return@launch
         }
-        var installed = 0
-        var failed = 0
-        sub.entries.forEachIndexed { i, e ->
-            val p = 0.12f + 0.8f * i / sub.entries.size
-            mfImport = SourceImportState.running(p, "下载插件 ${i + 1}/${sub.entries.size} · ${e.name}")
-            val script = withContext(Dispatchers.IO) {
-                runCatching { Http.get(e.url) }.getOrDefault("")
-            }
-            if (script.isBlank()) { failed++; return@forEachIndexed }
-            val id = "mf_" + java.util.Locale.getDefault().toString() + "_" +
-                Integer.toHexString((e.name + e.url).hashCode())
-            val meta = runCatching { mfHost.load(id, script) }.getOrNull()?.getOrNull()
-            if (meta == null) { failed++; return@forEachIndexed }
-            val m = runCatching { JSONObject(meta) }.getOrDefault(JSONObject())
-            val methods = runCatching {
-                val a = m.optJSONArray("methods") ?: org.json.JSONArray()
-                (0 until a.length()).map { a.optString(it) }
-            }.getOrDefault(emptyList())
-            val plugin = MfPlugin(
-                id = id, name = m.optString("platform").ifBlank { e.name },
-                version = e.version, url = e.url,
-                platform = m.optString("platform"), methods = methods,
-                author = m.optString("author"), description = m.optString("description"),
-            )
-            withContext(Dispatchers.IO) { mfStore.save(plugin, script) }
-            installed++
-        }
-        mfPlugins = withContext(Dispatchers.IO) { mfStore.all() }
-        mfImport = SourceImportState.done(installed > 0,
-            "已安装 $installed 个插件" + (if (failed > 0) "，$failed 个下载或装载失败（可能受站点防盗链限制）" else ""))
-        refreshRecommendations(force = true)
+        installEntries(sub.entries)
     }
 
     /** 站点防盗链拉不到时，允许用户把 plugins.json 内容直接粘进来。 */
@@ -346,37 +355,137 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             mfImport = SourceImportState.done(false, "内容不是有效的 plugins.json 索引")
             return@launch
         }
-        val tmp = withContext(Dispatchers.IO) {
-            java.io.File.createTempFile("mf_index", ".json", getApplication<Application>().cacheDir)
-                .apply { writeText(raw, Charsets.UTF_8) }
-        }
-        // 复用同一套下载流程：把内容写成本地索引文件再逐条下载脚本。
-        mfImport = SourceImportState.running(0.06f, "解析索引")
-        var installed = 0; var failed = 0
-        sub.entries.forEachIndexed { i, e ->
-            mfImport = SourceImportState.running(0.12f + 0.8f * i / sub.entries.size,
-                "下载插件 ${i + 1}/${sub.entries.size} · ${e.name}")
-            val script = withContext(Dispatchers.IO) { runCatching { Http.get(e.url) }.getOrDefault("") }
-            if (script.isBlank()) { failed++; return@forEachIndexed }
+        AppLog.i("MF.IMPORT", "手动粘贴索引：${sub.entries.size} 个插件")
+        installEntries(sub.entries)
+    }
+
+    /** 下载、装载、落库共用的流程；失败原因逐条写日志并汇总到进度条。 */
+    private suspend fun installEntries(entries: List<MfPluginStore.Entry>) {
+        var installed = 0
+        val reasons = mutableListOf<String>()
+        entries.forEachIndexed { i, e ->
+            val p = 0.12f + 0.8f * i / entries.size
+            mfImport = SourceImportState.running(p, "下载插件 ${i + 1}/${entries.size} · ${e.name}")
+            val res = MfFetch.get(e.url)
+            if (!res.ok) {
+                val why = "${e.name}：下载失败 ${res.error.ifBlank { "HTTP ${res.code}" }}"
+                reasons += why; AppLog.e("MF.IMPORT", why); return@forEachIndexed
+            }
+            val script = res.body
+            if (script.length < 200 || !script.contains(Regex("module\.exports|exports\.|function|=>|const|var"))) {
+                val why = "${e.name}：内容不像 JS（${script.length} 字节）${script.take(60)}"
+                reasons += why; AppLog.e("MF.IMPORT", why); return@forEachIndexed
+            }
             val id = "mf_" + Integer.toHexString((e.name + e.url).hashCode())
-            val meta = runCatching { mfHost.load(id, script) }.getOrNull()?.getOrNull() ?: run {
-                failed++; return@forEachIndexed
+            mfImport = SourceImportState.running(p + 0.03f, "装载插件 · ${e.name}")
+            val result = runCatching { mfHost.load(id, script) }.getOrNull()
+            val meta = result?.getOrNull()
+            if (meta == null) {
+                val why = "${e.name}：装载失败 ${result?.exceptionOrNull()?.message?.take(120)
+                    ?: mfHost.lastError?.take(120) ?: "未知原因"}"
+                reasons += why; AppLog.e("MF.IMPORT", why); return@forEachIndexed
             }
             val m = runCatching { JSONObject(meta) }.getOrDefault(JSONObject())
             val a = m.optJSONArray("methods") ?: org.json.JSONArray()
             val methods = (0 until a.length()).map { a.optString(it) }
             withContext(Dispatchers.IO) {
                 mfStore.save(MfPlugin(id, m.optString("platform").ifBlank { e.name }, e.version,
-                    e.url, m.optString("platform"), methods), script)
+                    e.url, m.optString("platform"), methods,
+                    m.optString("author"), m.optString("description")), script)
             }
             installed++
+            AppLog.i("MF.IMPORT", "已安装 ${e.name}，方法：${methods.joinToString("、")}")
         }
-        runCatching { tmp.delete() }
         mfPlugins = withContext(Dispatchers.IO) { mfStore.all() }
+        val tail = if (reasons.isEmpty()) "" else "；失败 ${reasons.size} 个：${reasons.first().take(90)}" +
+            (if (reasons.size > 1) " 等" else "")
         mfImport = SourceImportState.done(installed > 0,
-            "已安装 $installed 个插件" + (if (failed > 0) "，$failed 个失败" else ""))
+            "已安装 $installed 个插件$tail。详情可导出调试日志查看")
+        AppLog.i("MF.IMPORT", "导入结束：成功 $installed / ${entries.size}")
         refreshRecommendations(force = true)
     }
+
+    /** 连接测试：把「索引 → 脚本 → 运行时 → search → getMediaSource」逐段跑一遍。 */
+    fun testMfConnections() = viewModelScope.launch {
+        val lines = mutableListOf<String>()
+        fun add(ok: Boolean, text: String) {
+            lines += (if (ok) "✓ " else "✗ ") + text
+            mfTest = MfTestState(running = true, lines = lines.toList(), stage = text)
+        }
+        AppLog.i("MF.TEST", "=== 连接测试开始 ===")
+        val url = mfSubUrl.filter { !it.isWhitespace() }
+        if (!url.startsWith("http")) { add(false, "订阅地址不是 http(s)"); mfTest = MfTestState(false, lines); return@launch }
+
+        mfTest = MfTestState(running = true, stage = "测试订阅索引…", lines = lines)
+        val idx = MfFetch.get(url)
+        val sub = if (idx.ok) MfPluginStore.parseSubscription(idx.body) else MfPluginStore.Subscription("", emptyList())
+        add(idx.ok, "订阅索引：HTTP ${idx.code}，${idx.body.length} 字节，解析出 ${sub.entries.size} 个插件" +
+            (if (!idx.ok) "（${idx.error} ${idx.body.take(60)}）" else ""))
+        if (!idx.ok) {
+            val alt = MfFetch.mirror(url)
+            add(false, if (alt != null) "已自动尝试镜像 $alt，仍失败；网络或站点策略拦截" else "无可切换镜像")
+            lines += "建议：点「手动粘贴索引内容」，把 plugins.json 全文粘进来。"
+            AppLog.e("MF.TEST", "索引不通，终止")
+            mfTest = MfTestState(false, lines); return@launch
+        }
+        if (sub.entries.isEmpty()) {
+            add(false, "索引内容解析不出插件，可能不是 plugins.json")
+            mfTest = MfTestState(false, lines); return@launch
+        }
+
+        // 只测前 3 个，避免 12 个 WebView 串行把用户等太久。
+        sub.entries.take(3).forEach { e ->
+            val f = MfFetch.get(e.url)
+            add(f.ok, "脚本 ${e.name}：HTTP ${f.code}，${f.body.length} 字节" +
+                (if (!f.ok) "（${f.error} ${f.body.take(60)}）" else ""))
+            if (!f.ok) return@forEach
+            val id = "test_" + Integer.toHexString(e.url.hashCode())
+            val r = runCatching { mfHost.load(id, f.body) }.getOrNull()
+            val meta = r?.getOrNull()
+            val m = runCatching { JSONObject(meta.orEmpty()) }.getOrDefault(JSONObject())
+            val methods = m.optJSONArray("methods")
+            val okLoad = meta != null && methods != null && methods.length() > 0
+            add(okLoad, "运行时 ${e.name}：${m.optString("platform").ifBlank { "未声明" }} " +
+                "方法 ${methods?.length() ?: 0} 个" +
+                (if (!okLoad) "（${r?.exceptionOrNull()?.message?.take(100) ?: m.optString("error").take(100)}）" else ""))
+            if (!okLoad) return@forEach
+            val raw = mfHost.call(id, f.body, "search", org.json.JSONArray().put("热门").put(1).put("music").toString(), 12_000)
+            val count = runCatching {
+                val t = raw.orEmpty().trim()
+                val arr = when {
+                    t.startsWith("[") -> org.json.JSONArray(t)
+                    else -> {
+                        val o = org.json.JSONObject(t)
+                        o.optJSONArray("data") ?: o.optJSONArray("list") ?: org.json.JSONArray()
+                    }
+                }
+                arr.length()
+            }.getOrDefault(0)
+            add(count > 0, "search(\"热门\") ${e.name}：返回 $count 条" +
+                (if (count == 0) "（raw=${raw?.take(100).orEmpty()}）" else ""))
+        }
+
+        // 已安装插件的实际检索
+        val installed = withContext(Dispatchers.IO) { mfStore.enabled() }
+        add(installed.isNotEmpty(), "已安装并启用 ${installed.size} 个插件")
+        if (installed.isNotEmpty()) {
+            val got = withTimeoutOrNull(14_000) { runCatching { mfApi.search("热门") }.getOrDefault(emptyList()) }.orEmpty()
+            add(got.isNotEmpty(), "全插件搜索「热门」：${got.size} 条")
+        } else {
+            lines += "没有启用中的插件：先在上方「导入订阅」，成功后才能在搜索页搜到歌。"
+        }
+        lines += "完整过程已写入调试日志，可点「导出 .log」保存后发回。"
+        AppLog.i("MF.TEST", "=== 连接测试结束 ===")
+        mfTest = MfTestState(false, lines, finished = true)
+    }
+
+    /** 导出全局调试日志到用户选择的 .log 文件。 */
+    fun exportDebugLog(uri: Uri) {
+        val ok = AppLog.export(getApplication(), uri)
+        snack = if (ok) "调试日志已导出为 .log 文件" else "日志导出失败，换个目录再试"
+        AppLog.i("AppLog", if (ok) "用户导出日志" else "用户导出失败")
+    }
+    fun clearDebugLog() { AppLog.clear(); snack = "调试日志已清空" }
 
     fun toggleMfPlugin(id: String, enabled: Boolean) = viewModelScope.launch {
         withContext(Dispatchers.IO) { mfStore.setEnabled(id, enabled) }
@@ -815,7 +924,14 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                     snack = "还没有安装音源插件：到设置里导入订阅索引后即可检索"
                 }
                 searchResults = results
-                if (results.isEmpty()) snack = "没有搜到内容，检查网络、换个关键词或切换音源"
+                AppLog.i("SEARCH", "「$k」source=${selectedSource?.name ?: "全部"} → ${results.size} 条；已装插件 ${mfPlugins.size} 个")
+                if (results.isEmpty()) snack = when (selectedSource) {
+                    MusicSource.MUSICFREE -> if (mfPlugins.isEmpty())
+                        "还没有装好插件：去设置里导入订阅，再跑一次「连接测试」"
+                    else "插件没返回结果：去设置跑「连接测试」，或导出 .log 看具体失败环节"
+                    MusicSource.CUSTOM -> "自定义音源没返回结果：检查配置地址，或跑「连接测试」"
+                    else -> "没有搜到内容，检查网络、换个关键词或切换音源"
+                }
                 else {
                     enrichCovers(k, results, s)
                     // 插件结果后台预取真实直链：列表里点开即播，避免「搜得到听不了」。
@@ -1182,4 +1298,14 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     val featuredTracks get() = SampleData.featuredTracks
     val featuredPodcasts get() = SampleData.featuredPodcasts
     val hotSearches get() = SampleData.hotSearches
+}
+
+/** 连接测试的可见状态：逐项结果、是否进行中、是否结束。 */
+data class MfTestState(
+    val running: Boolean = false,
+    val lines: List<String> = emptyList(),
+    val stage: String = "",
+    val finished: Boolean = false,
+) {
+    companion object { val IDLE = MfTestState() }
 }

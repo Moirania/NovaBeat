@@ -1,6 +1,7 @@
 package com.novabeat.music.data.remote
 
 import kotlinx.coroutines.Dispatchers
+import com.novabeat.music.core.log.AppLog
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -45,8 +46,12 @@ object Http {
                 conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                 conn.outputStream.use { it.write(postBody.toByteArray(Charsets.UTF_8)) }
             }
-            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-            stream?.let { BufferedReader(InputStreamReader(it)).use { r -> r.readText() } }.orEmpty()
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.let { BufferedReader(InputStreamReader(it)).use { r -> r.readText() } }.orEmpty()
+            val host = runCatching { java.net.URI(urlStr).host }.getOrNull().orEmpty()
+            AppLog.d("HTTP", "${if (postBody == null) "GET" else "POST"} $host → $code ${body.length}B")
+            body
         } finally {
             conn.disconnect()
         }

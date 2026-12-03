@@ -356,7 +356,10 @@
     if (packages[key]) return packages[key];
     if (key === 'url') return { URL: URL, URLSearchParams: URLSearchParams };
     if (packages[name]) return packages[name];
-    throw new Error('MusicFree 插件依赖未内置：' + name);
+    var msg = 'MusicFree 插件依赖未内置：' + name;
+    globalThis.__mfErrors.push(msg);
+    try { __mfHost.log(msg); } catch (e) {}
+    throw new Error(msg);
   }
   globalThis.module = moduleObj;
   globalThis.exports = exportsObj;
@@ -367,7 +370,11 @@
   ['log','warn','error','info'].forEach(function (k) {
     var orig = globalThis.console[k];
     globalThis.console[k] = function () {
-      try { __mfHost.log(k + ': ' + Array.prototype.slice.call(arguments).map(String).join(' ').slice(0, 300)); } catch (e) {}
+      var s = k + ': ' + Array.prototype.slice.call(arguments).map(String).join(' ').slice(0, 300);
+      try { __mfHost.log(s); } catch (e) {}
+      if ((k === 'error' || k === 'warn') && globalThis.__mfErrors.length < 20) {
+        globalThis.__mfErrors.push(s);
+      }
       if (orig) try { orig.apply(console, arguments); } catch (e) {}
     };
   });
@@ -385,9 +392,54 @@
     var resp = {}; try { resp = JSON.parse(respJson); } catch (e) {}
     try { cb(err || null, resp, body || ''); } catch (e) { __mfHost.log('http cb: ' + e); }
   };
+  globalThis.__mfErrors = [];
+  function looksLikePlugin(o) {
+    if (!o || typeof o !== 'object') return false;
+    return typeof o.search === 'function' || typeof o.getMediaSource === 'function' ||
+      typeof o.getLyric === 'function' || (typeof o.platform === 'string' && o.platform);
+  }
+  function findPlugin() {
+    var candidates = [
+      moduleObj.exports,
+      globalThis.module && globalThis.module.exports,
+      globalThis.exports,
+      globalThis.__plugin__, globalThis.plugin, globalThis.default,
+    ];
+    // webpack / UMD 打包的插件常把导出挂在全局对象上，逐个探测。
+    try {
+      var skip = { __mfHost:1, __mfMeta:1, __mfCall:1, __mfHttpCb:1, __mfReady:1,
+        __mfErrors:1, module:1, exports:1, require:1, console:1, process:1,
+        setTimeout:1, setInterval:1, axios:1, CryptoJS:1, env:1 };
+      var keys = Object.keys(globalThis);
+      for (var i = 0; i < keys.length && i < 400; i++) {
+        var k = keys[i];
+        if (skip[k]) continue;
+        var v; try { v = globalThis[k]; } catch (e) { continue; }
+        if (looksLikePlugin(v)) candidates.push(v);
+      }
+    } catch (e) {}
+    for (var j = 0; j < candidates.length; j++) {
+      var c = candidates[j];
+      if (c && typeof c === 'object') {
+        if (c.default && looksLikePlugin(c.default)) c = c.default;
+        if (looksLikePlugin(c)) { moduleObj.exports = c; return c; }
+      }
+    }
+    return null;
+  }
   globalThis.__mfMeta = function () {
     try {
-      var p = moduleObj.exports || {};
+      var p = findPlugin();
+      if (!p) {
+        __mfHost.meta(JSON.stringify({
+          error: '插件未导出可识别对象（module.exports / 全局导出都没找到 search 或 getMediaSource）',
+          errors: globalThis.__mfErrors.slice(0, 8),
+          globalKeys: Object.keys(globalThis).filter(function (k) {
+            return /plugin|music|export|source/i.test(k);
+          }).slice(0, 20),
+        }));
+        return;
+      }
       __mfHost.meta(JSON.stringify({
         platform: p.platform || '', version: p.version || '',
         cacheControl: p.cacheControl || '',
@@ -397,11 +449,15 @@
         supportedSearchType: p.supportedSearchType || ['music'],
         userVariables: p.userVariables || [],
         hints: p.hints || {},
+        errors: globalThis.__mfErrors.slice(0, 8),
       }));
-    } catch (e) { __mfHost.meta('{}'); }
+    } catch (e) {
+      __mfHost.meta(JSON.stringify({ error: String(e && (e.message || e)),
+        errors: globalThis.__mfErrors.slice(0, 8) }));
+    }
   };
   globalThis.__mfCall = function (id, method, argsJson) {
-    var p = moduleObj.exports || {};
+    var p = moduleObj.exports || findPlugin() || {};
     var fn = p[method];
     if (typeof fn !== 'function') { __mfHost.reject(id, '插件未实现 ' + method); return; }
     var args = [];

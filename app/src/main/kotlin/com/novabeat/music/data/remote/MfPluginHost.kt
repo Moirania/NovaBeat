@@ -7,6 +7,7 @@ import android.os.Looper
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.novabeat.music.core.log.AppLog
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -67,11 +68,17 @@ class MfPluginHost private constructor(private val app: Application) {
                 lastError = message
                 pending.remove(callId)?.takeIf { !it.isCompleted }?.completeExceptionally(Exception(message))
             }
-            @JavascriptInterface fun log(message: String) { lastError = message.take(300) }
+            @JavascriptInterface fun log(message: String) {
+                lastError = message.take(300)
+                AppLog.d("MF", message.take(300))
+            }
 
             @JavascriptInterface fun http(httpId: String, url: String, optionsJson: String) {
                 io.launch {
+                    val host = runCatching { java.net.URI(url).host }.getOrNull().orEmpty()
+                    AppLog.d("MF.HTTP", "请求 $host ${url.take(120)}")
                     val (err, respJson, body) = httpOnce(url, optionsJson)
+                    AppLog.d("MF.HTTP", "响应 $host ${if (err == null) "OK ${body.length}B" else err}")
                     main.post {
                         webView?.evaluateJavascript(
                             "__mfHttpCb(${q(httpId)},${q(err)},${q(respJson)},${q(body)})", null
@@ -162,8 +169,8 @@ class MfPluginHost private constructor(private val app: Application) {
             }
             s.webView = wv
             sessions[pluginId] = s
-            // 最多保留 4 个会话，避免每个插件常驻一个 WebView。
-            while (sessions.size > 4) {
+            // 最多保留 8 个会话：索引里有 12 个插件，太少会每次搜索都重新装载 WebView。
+            while (sessions.size > 8) {
                 val oldest = sessions.keys.first()
                 val old = sessions.remove(oldest)
                 main.post { old?.webView?.let { runCatching { it.destroy() } } }
@@ -172,14 +179,35 @@ class MfPluginHost private constructor(private val app: Application) {
         }
         withTimeoutOrNull(timeoutMs) { s.pageReady.await() }
             ?: return@withContext Result.failure(Exception("WebView 初始化超时"))
+        // runtime 与插件脚本放进同一次 evaluateJavascript：
+        // 分开注入时脚本顶层的 const/let 不会进入第二次调用的全局词法环境，
+        // 而且三次异步调用之间存在时序竞争，会导致 module.exports 读不到。
+        val combined = runtimeJs + "\n;\ntry {\n" + script +
+            "\n} catch (e) { globalThis.__mfErrors.push(String(e && (e.message || e))); }\n;__mfMeta();"
+        AppLog.i("MF", "装载插件 $pluginId，脚本 ${script.length} 字符")
         withContext(Dispatchers.Main) {
-            s.webView?.evaluateJavascript(runtimeJs, null)
-            s.webView?.evaluateJavascript(script, null)
-            s.webView?.evaluateJavascript("__mfMeta()", null)
+            s.webView?.evaluateJavascript(combined, null)
         }
         val meta = try { withTimeoutOrNull(timeoutMs) { d.await() } } catch (e: Exception) { null }
-        if (meta == null) Result.failure(Exception("插件未导出 module.exports：${lastError ?: "可能被反调试拦截"}"))
-        else Result.success(meta)
+        if (meta == null) {
+            val why = "插件运行时无响应：${lastError ?: "脚本可能用了未内置依赖或反调试"}"
+            AppLog.e("MF", "$pluginId $why")
+            return@withContext Result.failure(Exception(why))
+        }
+        val o = runCatching { JSONObject(meta) }.getOrDefault(JSONObject())
+        val err = o.optString("error")
+        val methods = o.optJSONArray("methods")
+        if (err.isNotBlank() || methods == null || methods.length() == 0) {
+            val detail = err.ifBlank { "导出对象里没有任何函数" }
+            val extras = o.optJSONArray("errors")?.let { a ->
+                (0 until a.length()).joinToString(" | ") { a.optString(it) }
+            }.orEmpty()
+            val why = "$detail${if (extras.isBlank()) "" else "；$extras"}"
+            AppLog.e("MF", "$pluginId 装载失败：$why")
+            return@withContext Result.failure(Exception(why.take(240)))
+        }
+        AppLog.i("MF", "$pluginId 装载成功：${o.optString("platform")} v${o.optString("version")} methods=$methods")
+        Result.success(meta)
     }
 
     /** 调用插件方法，返回 JSON 字符串结果。 */
@@ -197,8 +225,17 @@ class MfPluginHost private constructor(private val app: Application) {
             s.webView?.evaluateJavascript(
                 "__mfCall(${q(callId)},${q(method)},${q(argsJson)})", null)
         }
-        try { withTimeoutOrNull(timeoutMs) { d.await() } }
-        catch (e: Exception) { lastError = e.message?.take(200); null }
+        try {
+            val v = withTimeoutOrNull(timeoutMs) { d.await() }
+            if (v == null) AppLog.w("MF", "$pluginId.$method 超时或返回空")
+            else AppLog.d("MF", "$pluginId.$method 返回 ${v.length} 字符")
+            v
+        }
+        catch (e: Exception) {
+            lastError = e.message?.take(200)
+            AppLog.e("MF", "$pluginId.$method 异常：${lastError}")
+            null
+        }
         finally { s.pending.remove(callId) }
     }
 

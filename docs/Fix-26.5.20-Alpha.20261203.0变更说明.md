@@ -54,3 +54,16 @@
 - SHA-256 `dc57d9b72e96850ee1eb9efe1d971bc9e0ca1f5312c689ed666223f758e34d71`
 - ZIP 完整性通过；包内含 `assets/mf_runtime.js` 与三张赞助码原图
 - v2 签名证书 DER 与仓库 keystore、旧 Fix 包逐字节一致，可直接覆盖安装
+
+---
+
+## 追加修订（同版本重构建 · 导入后仍搜不到 / 诊断能力）
+
+- **真因修复**：旧版把「运行时」和「插件脚本」分三次 `evaluateJavascript` 注入，脚本顶层的 `const/let` 不进入后续调用的全局词法环境，且 `module.exports` 常被读成空；现在合并为一次注入并 `try/catch` 包裹，脚本语法或依赖错误会回传而不是静默 `{}`。
+- **导出探测**：除 `module.exports` 外，兼容 `exports`、`globalThis` 上的 UMD / webpack 导出与 `default`；未找到可识别对象时返回明确错误与脚本 `console.error`、缺失依赖列表。
+- **不再静默跳过**：旧版按导入时记录的 `methods` 预过滤插件，装载不全时 `methods` 为空会让全部插件被跳过，表现就是「导入成功但一首都搜不到」。现在逐个尝试 search，失败写日志；启动时自动重新装载已存插件并补全 methods。
+- **下载链路**：索引与脚本统一带浏览器 UA / Referer；失败自动切 `raw.gitusercontent.com` 镜像；回传 HTTP 状态与响应摘要，不再把 403 当成「空文件」。
+- **连接测试**：设置里新增逐项检查（索引 → 前 3 个脚本下载 → 运行时装载 → `search("热门")` → 已装插件全量检索），✓/✗ 直接显示在面板内，不依赖会被 BottomSheet 盖住的 Snackbar。
+- **全局调试日志**：`AppLog` 记录启动、所有网络请求、插件下载/装载/HTTP/search/取流、搜索结果与播放失败；内存 1200 行 + 落盘 `novabeat.log`（2MB 轮转）。设置里可导出 `.log`、可清空。日志不含账号、Cookie 与完整播放直链。
+- **搜索提示**：插件/自定义音源返回空时给出「去跑连接测试 / 导出日志」的指向，不再笼统提示换关键词。
+- 歌词链路仍未改动；`versionName` 保持 `Fix-26.5.20-Alpha.20261203.0`，`versionCode 18`，固定签名不变。

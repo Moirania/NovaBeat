@@ -85,6 +85,7 @@ import com.novabeat.music.core.model.LyricAlign
 import com.novabeat.music.core.model.LyricAnimation
 import com.novabeat.music.data.settings.LyricLayout
 import com.novabeat.music.data.settings.UserSettings
+import com.novabeat.music.ui.MfTestState
 import com.novabeat.music.ui.NovaBeatViewModel
 import com.novabeat.music.ui.components.TrackRow
 import androidx.compose.material.icons.filled.Add
@@ -141,6 +142,11 @@ fun SettingsSheet(
     var showAddSource by remember { mutableStateOf(false) }
     var showPasteIndex by remember { mutableStateOf(false) }
     var pasteIndex by remember { mutableStateOf("") }
+    // 全局调试日志导出：用户主动选路径，应用不自动上传任何内容。
+    val logExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        uri?.let { vm.exportDebugLog(it) }
+    }
     var newSourceName by remember { mutableStateOf("") }
     var newSourceUrl by remember { mutableStateOf("") }
     var newSourceReferer by remember { mutableStateOf("") }
@@ -431,6 +437,25 @@ fun SettingsSheet(
                     TextButton(onClick = { vm.openMfAgreement() }) { Text("查看权属声明", maxLines = 1) }
                 }
             }
+            item { GroupLabel("连接测试与调试日志") }
+            item {
+                Text("搜不到歌时先跑一次连接测试，会逐段检查索引、脚本下载、运行时装载与 search 结果；"
+                    + "完整过程可导出 .log 文件发回定位。日志不含账号、Cookie 与完整直链。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { vm.testMfConnections() }) { Text("连接测试", maxLines = 1) }
+                    TextButton(onClick = {
+                        logExportLauncher.launch("NovaBeat-Fix-26.5.20-Alpha.20261203.0-debug.log")
+                    }) { Text("导出 .log", maxLines = 1) }
+                    TextButton(onClick = { vm.clearDebugLog() }) { Text("清空", maxLines = 1) }
+                }
+            }
+            if (vm.mfTest != MfTestState.IDLE || vm.mfTest.lines.isNotEmpty()) {
+                item { MfTestCard(vm.mfTest) { vm.dismissMfTest() } }
+            }
             item {
                 TextButton(onClick = { showPasteIndex = !showPasteIndex }) {
                     Text(if (showPasteIndex) "收起手动粘贴" else "站点打不开？手动粘贴索引内容", maxLines = 1)
@@ -655,6 +680,36 @@ private fun SourceImportProgress(state: SourceImportState, onDismiss: () -> Unit
             color = if (state.finished && !state.success) MaterialTheme.colorScheme.error
                 else MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** 连接测试结果：逐项 ✓/✗，不依赖会被 BottomSheet 盖住的 Snackbar。 */
+@Composable
+private fun MfTestCard(state: MfTestState, onDismiss: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (state.running) "连接测试中…" else "连接测试结果",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+            if (!state.running) TextButton(onClick = onDismiss) { Text("关闭") }
+        }
+        if (state.running) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            if (state.stage.isNotBlank()) Text(state.stage,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        state.lines.forEach { line ->
+            Text(line, style = MaterialTheme.typography.bodySmall,
+                color = if (line.startsWith("✗")) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurface)
+        }
     }
 }
 

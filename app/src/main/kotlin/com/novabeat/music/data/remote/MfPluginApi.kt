@@ -2,6 +2,7 @@ package com.novabeat.music.data.remote
 
 import com.novabeat.music.core.model.MusicSource
 import com.novabeat.music.core.model.Track
+import com.novabeat.music.core.log.AppLog
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -64,7 +65,9 @@ class MfPluginApi(private val host: MfPluginHost, private val store: MfPluginSto
             t.startsWith("[") -> runCatching { JSONArray(t) }.getOrNull() ?: return emptyList()
             else -> {
                 val v = runCatching { JSONObject(t) }.getOrNull() ?: return emptyList()
-                v.optJSONArray("data") ?: v.optJSONArray("list") ?: return emptyList()
+                v.optJSONArray("data") ?: v.optJSONArray("list")
+                    ?: v.optJSONArray("result") ?: v.optJSONArray("songs")
+                    ?: v.optJSONArray("items") ?: return emptyList()
             }
         }
         return (0 until arr.length()).mapNotNull { i ->
@@ -75,11 +78,16 @@ class MfPluginApi(private val host: MfPluginHost, private val store: MfPluginSto
     suspend fun search(keyword: String, page: Int = 1, type: String = "music"): List<Track> =
         withContext(Dispatchers.IO) {
             coroutineScope {
-                store.enabled().filter { "search" in it.methods }.map { p ->
+                // 不再按导入时记录的 methods 预过滤：装载失败/导出形态不同会让 methods 为空，
+                // 那时整个插件会被静默跳过，表现就是「导入成功但一首都搜不到」。
+                // 改成逐个尝试，失败写日志，结果面板与连接测试都能看到。
+                store.enabled().map { p ->
                     async {
                         val raw = host.call(p.id, script(p.id), "search",
                             JSONArray().put(keyword).put(page).put(type).toString(), timeoutMs = 14_000)
-                        parseSearch(raw, p.id)
+                        val out = parseSearch(raw, p.id)
+                        AppLog.i("MF.SEARCH", "${p.name} 搜「$keyword」→ ${out.size} 条（raw=${raw?.length ?: 0}）")
+                        out
                     }
                 }.awaitAll().flatten().distinctBy { it.id }
             }
@@ -106,8 +114,10 @@ class MfPluginApi(private val host: MfPluginHost, private val store: MfPluginSto
         if ("getMediaSource" !in p.methods) return@withContext emptyList()
         val raw = host.call(pluginId, script(pluginId), "getMediaSource",
             JSONArray().put(JSONObject(itemJson)).put("standard").toString(), timeoutMs = 12_000)
-            ?: return@withContext emptyList()
-        listOfNotNull(extractUrl(raw))
+            ?: run { AppLog.w("MF.RESOLVE", "$pluginId 取流无响应"); return@withContext emptyList() }
+        val u = extractUrl(raw)
+        AppLog.i("MF.RESOLVE", "$pluginId 取流${if (u == null) "失败：${raw.take(120)}" else "成功"}")
+        listOfNotNull(u)
     }
 
     suspend fun lyric(track: Track): String = withContext(Dispatchers.IO) {
