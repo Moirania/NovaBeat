@@ -296,14 +296,29 @@ class PlaybackService : Service() {
     private fun friendly(e: PlaybackException): String {
         val msg = e.message.orEmpty()
         return when {
-            msg.contains("Source error", true) -> "播放失败：音频地址不可用，正在尝试自动换源"
-            msg.contains("403") || msg.contains("BAD_HTTP_STATUS") -> "音源拒绝了这次请求，正在尝试自动换源"
-            msg.contains("404") -> "音频地址已失效，正在尝试自动换源"
+            msg.contains("Source error", true) -> "播放失败：音频地址不可用"
+            msg.contains("403") || msg.contains("BAD_HTTP_STATUS") -> "音源拒绝了这次请求，音频地址不可用"
+            msg.contains("404") -> "音频地址已失效"
             msg.contains("CLEARTEXT") -> "明文链接被系统拦截，已尝试升级为 HTTPS"
             msg.contains("TIMEOUT") || msg.contains("Unable to connect") -> "网络连接超时，检查网络后重试"
             else -> "播放失败：${msg.take(60)}"
         }
     }
+
+    /** 把播放器从错误态复位成「可重播」，不自动重试坏链。 */
+    fun resetAfterError() {
+        runCatching {
+            player.stop()
+            player.seekTo(0L)
+        }
+        _state.value = _state.value.copy(playing = false)
+        _errors.value = null
+        notifyNow(); updateCompatState()
+    }
+
+    /** 本次起播已经失败过的候选，交给换源逻辑排除。 */
+    fun failedCandidates(): List<String> =
+        candidates.take(candidateIndex + 1).map { it }
 
     fun play(item: PlayItem, urls: List<String>) {
         candidates = urls.flatMap { raw ->

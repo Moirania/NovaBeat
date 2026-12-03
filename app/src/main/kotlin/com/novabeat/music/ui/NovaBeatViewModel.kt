@@ -89,6 +89,12 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     private val resolvedCache = LinkedHashMap<String, List<String>>(64, 0.75f, true)
     /** 播放失败时每首歌只允许自动换源重试一次，避免错误风暴里无限循环。 */
     private val fallbackTried = HashSet<String>()
+    /** 本次启动内已确认播放失败的直链（按去协议的 key 存，http/https 变体一并排除）。 */
+    private val failedUrls = HashSet<String>()
+    private fun urlKey(u: String): String = u.trim()
+        .removePrefix("https://").removePrefix("http://").trimEnd('/')
+    /** 用户看得见的播放错误；非空时播放页显示「重试」。 */
+    var playbackError by mutableStateOf<String?>(null); private set
 
     private val _settings = MutableStateFlow(UserSettings())
     val settings: StateFlow<UserSettings> = _settings.asStateFlow()
@@ -193,7 +199,9 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     var isPlaying by mutableStateOf(false); private set
     var durationMs by mutableStateOf(0L); private set
     var speed by mutableStateOf(1.0f); private set
-    var repeat by mutableStateOf(RepeatMode.OFF); private set
+    // 默认列表循环（ALL），仅「为你推荐」进来的队列不循环；用户手动切过模式后不再自动改。
+    var repeat by mutableStateOf(RepeatMode.ALL); private set
+    private var repeatUserOverride = false
     var shuffle by mutableStateOf(false); private set
     var sleepMinutes by mutableStateOf(0); private set
 
@@ -947,7 +955,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                             else {
                                 AppLog.w("SEARCH", "插件返回空，回落内置音源补搜「$k」")
                                 runCatching { music.search(null, k, s) }.getOrDefault(emptyList())
-                                    .map { it.copy(source = MusicSource.NETEASE) }
+                            // 不能改成 NETEASE：这里混着 B站 / 备用 / 本地结果，
+                            // 改了 source 会用错 id 去解析，正是「搜得到却放不了」的主因。
                             }
                         }
                         null -> (music.search(null, k, s) + music.searchCustom(customSources, k)
@@ -1021,28 +1030,45 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     /** 播放报 Source error / 403 / 404 时，自动按曲名换一批备用链接重试一次。 */
     private fun handlePlaybackError(message: String) {
         val track = currentTrack
-        val retryable = message.contains("Source error", true) || message.contains("音源拒绝", false) ||
-            message.contains("失效", false) || message.contains("403", false) ||
-            message.contains("404", false) || message.contains("播放失败", false)
+        val retryable = message.contains("播放失败", false) ||
+            message.contains("音源拒绝", false) || message.contains("失效", false) ||
+            message.contains("403", false) || message.contains("404", false) ||
+            message.contains("Source error", true)
         if (track == null || !retryable || !fallbackTried.add(track.id)) {
+            playbackError = message
             snack = message
+            service?.resetAfterError()
             return
         }
+        // 先把已经试过且失败的候选记下来，换源时别再拿回同一条坏链。
+        service?.failedCandidates()?.let { list -> failedUrls.addAll(list.map { urlKey(it) }) }
+        playbackError = message
+        snack = "播放失败，正在尝试自动换源…"
+        AppLog.w("PLAYBACK", "${track.id} 播放失败，开始换源：$message")
         viewModelScope.launch {
             val st = settingsStore.settings.first()
             val urls = withTimeoutOrNull(7_000) {
                 runCatching { music.resolveByQuery(track.title, track.artist, st) }.getOrDefault(emptyList())
             }.orEmpty()
             val pluginUrls = if (urls.isEmpty())
-                runCatching { mfApi.resolve(track) }.getOrDefault(emptyList()) else emptyList()
-            val finalUrls = urls.ifEmpty { pluginUrls }
-            // 坏链不再留缓存，避免同一首歌反复命中同一条失效地址。
+                runCatching { mfApi.resolve(track.copy(url = "")) }.getOrDefault(emptyList()) else emptyList()
+            val finalUrls = (urls.ifEmpty { pluginUrls })
+                .map { it.trim() }
+                .filter { it.isNotBlank() && urlKey(it) !in failedUrls }
+                .distinct()
             resolvedCache.remove(track.id)
             if (finalUrls.isEmpty()) {
-                snack = "$message（已自动换源，仍无可播链接；版权受限内容建议换音源）"
+                // 不让播放器停在错误态：复位成「可重播」，并给一个真正能点的重试入口。
+                service?.resetAfterError()
+                playbackError = "这首暂时没有可播链接"
+                snack = "已自动换源仍无可播链接：点播放页「重试」，或换个音源 / 填 Cookie"
+                AppLog.w("PLAYBACK", "${track.id} 换源无果，已复位等待重试")
                 return@launch
             }
             resolvedCache[track.id] = finalUrls
+            playbackError = null
+            snack = "已自动换源，正在恢复播放"
+            AppLog.i("PLAYBACK", "${track.id} 换源拿到 ${finalUrls.size} 条候选，重新起播")
             playOrPending(
                 PlayItem(track.id, track.title, track.artist,
                     effectiveCover(track, settingsStore.settings.first().hideCover), track.durationMs, false),
@@ -1051,9 +1077,32 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 用户在播放页点「重试」：清掉坏链与一次性标记，重新解析起播。 */
+    fun retryCurrent() {
+        val track = currentTrack ?: return
+        resolvedCache.remove(track.id)
+        fallbackTried.remove(track.id)
+        playbackError = null
+        AppLog.i("PLAYBACK", "用户手动重试 ${track.id}")
+        playTrack(track.copy(url = ""), queue, preserveRepeat = true)
+    }
+
     // ---- 音乐播放 ----
-    fun playTrack(track: Track, list: List<Track> = searchResults.ifEmpty { localTracks }) {
+    fun playTrack(
+        track: Track,
+        list: List<Track> = searchResults.ifEmpty { localTracks },
+        fromRecommend: Boolean = false,
+        preserveRepeat: Boolean = false,
+    ) {
         viewModelScope.launch {
+            // 用户主动点歌就允许再次换源，不再被上一轮的「只试一次」永久拦住。
+            fallbackTried.remove(track.id)
+            playbackError = null
+            if (!preserveRepeat && !repeatUserOverride) {
+                val r = if (fromRecommend) RepeatMode.OFF else RepeatMode.ALL
+                repeat = r
+                service?.setRepeat(r)
+            }
             queue = list.ifEmpty { listOf(track) }
             queueIndex = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
             currentEpisode = null
@@ -1061,46 +1110,67 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 it.startsWith("http") || it.startsWith("content://") || it.startsWith("file://")
             }
             val cached = resolvedCache[track.id]
-            if (direct != null || cached != null) {
-                startPlayback(track, direct?.let { listOf(it) } ?: cached!!)
+            // 缓存/直链里若全是已失败的地址，不再直接起播，而是继续往下重新解析。
+            val directOk = direct?.takeIf { urlKey(it) !in failedUrls }
+            val cachedOk = cached?.filter { urlKey(it) !in failedUrls }?.takeIf { it.isNotEmpty() }
+            if (directOk != null || cachedOk != null) {
+                startPlayback(track, directOk?.let { listOf(it) } ?: cachedOk!!)
                 return@launch
             }
+            resolvedCache.remove(track.id)
+            // 解析通道遇到「track.url 是 http」会直接把旧坏链原样返回，
+            // 所以统一用一个清空 url 的副本去重新取流。
+            val probe = track.copy(url = "")
             if (track.source == MusicSource.MUSICFREE) {
                 resolving = true; resolvingId = track.id
                 val mf = withTimeoutOrNull(9_000) {
-                    runCatching { mfApi.resolve(track) }.getOrDefault(emptyList())
+                    runCatching { mfApi.resolve(probe) }.getOrDefault(emptyList())
                 }.orEmpty()
                 resolving = false; resolvingId = null
                 if (mf.isEmpty()) {
                     snack = "插件没有返回播放地址：该曲目可能受平台规则限制，换个插件或音源试试"
                     return@launch
                 }
-                resolvedCache[track.id] = mf
-                startPlayback(track, mf)
+                val good = mf.map { it.trim() }
+                    .filter { it.isNotBlank() && urlKey(it) !in failedUrls }.distinct()
+                if (good.isEmpty()) {
+                    snack = "插件返回的地址刚失败过，点「重试」或换个插件"
+                    playbackError = "这首暂时没有可播链接"
+                    return@launch
+                }
+                resolvedCache[track.id] = good
+                startPlayback(track, good)
                 return@launch
             }
             if (track.source == MusicSource.CUSTOM) {
                 resolving = true; resolvingId = track.id
                 val custom = withTimeoutOrNull(7_000) {
-                    runCatching { music.resolveCustom(track, customSources) }.getOrDefault(emptyList())
+                    runCatching { music.resolveCustom(probe, customSources) }.getOrDefault(emptyList())
                 }.orEmpty()
                 resolving = false; resolvingId = null
                 if (custom.isEmpty()) {
                     snack = "自定义音源没返回播放地址：检查取流模板或搜索结果的 url 字段"
                     return@launch
                 }
-                resolvedCache[track.id] = custom
-                startPlayback(track, custom)
+                val good = custom.map { it.trim() }
+                    .filter { it.isNotBlank() && urlKey(it) !in failedUrls }.distinct()
+                if (good.isEmpty()) {
+                    snack = "自定义音源返回的地址刚失败过，点「重试」或检查配置"
+                    playbackError = "这首暂时没有可播链接"
+                    return@launch
+                }
+                resolvedCache[track.id] = good
+                startPlayback(track, good)
                 return@launch
             }
             // 两个解析通道并行，取第一个非空结果；总预算 9 秒，不再串行等满 26 秒。
             resolving = true; resolvingId = track.id
             val s = settingsStore.settings.first()
             val urls = withTimeoutOrNull(7_000) {
-                val a = async { runCatching { music.resolveUrls(track, s) }.getOrDefault(emptyList()) }
+                val a = async { runCatching { music.resolveUrls(probe, s) }.getOrDefault(emptyList()) }
                 val b = async { runCatching { music.resolveByQuery(track.title, track.artist, s) }.getOrDefault(emptyList()) }
-                val c = async { runCatching { scriptResolve(track) }.getOrDefault(emptyList()) }
-                val d = async { runCatching { mfApi.resolve(track) }.getOrDefault(emptyList()) }
+                val c = async { runCatching { scriptResolve(probe) }.getOrDefault(emptyList()) }
+                val d = async { runCatching { mfApi.resolve(probe) }.getOrDefault(emptyList()) }
                 try {
                     val first = select<List<String>> { a.onAwait { it }; b.onAwait { it }; c.onAwait { it }; d.onAwait { it } }
                     if (first.isNotEmpty()) first
@@ -1114,8 +1184,15 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 snack = "取不到播放链接：版权受限或接口不可用。可切换音源、填写 Cookie，或换备用平台"
                 return@launch
             }
-            resolvedCache[track.id] = urls
-            startPlayback(track, urls)
+            val good = urls.map { it.trim() }
+                .filter { it.isNotBlank() && urlKey(it) !in failedUrls }.distinct()
+            if (good.isEmpty()) {
+                snack = "取到的播放地址刚失败过，点播放页「重试」或换个音源"
+                playbackError = "这首暂时没有可播链接"
+                return@launch
+            }
+            resolvedCache[track.id] = good
+            startPlayback(track, good)
         }
     }
 
@@ -1137,7 +1214,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             val cover = if (track.coverUrl.isBlank())
                 withTimeoutOrNull(4_000) { runCatching { music.cover(track, s) }.getOrDefault("") }.orEmpty()
             else track.coverUrl
-            val withCover = track.copy(coverUrl = cover)
+            val withCover = track.copy(coverUrl = cover, url = urls.first())
             if (currentTrack?.id == track.id) {
                 currentTrack = withCover.copy(url = urls.first())
                 if (cover.isNotBlank()) service?.updateCover(cover)
@@ -1194,27 +1271,34 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             val i = (episodeIndex + 1) % episodeQueue.size; episodeIndex = i; playEpisode(episodeQueue[i], episodeQueue)
         } else if (queue.isNotEmpty()) {
             val i = if (shuffle) Random.nextInt(queue.size) else (queueIndex + 1) % queue.size
-            queueIndex = i; playTrack(queue[i], queue)
+            queueIndex = i; playTrack(queue[i], queue, preserveRepeat = true)
         }
     }
     fun prev() {
         if (currentEpisode != null && episodeQueue.isNotEmpty()) {
             val i = (episodeIndex - 1 + episodeQueue.size) % episodeQueue.size; episodeIndex = i; playEpisode(episodeQueue[i], episodeQueue)
         } else if (queue.isNotEmpty()) {
-            val i = (queueIndex - 1 + queue.size) % queue.size; queueIndex = i; playTrack(queue[i], queue)
+            val i = (queueIndex - 1 + queue.size) % queue.size; queueIndex = i; playTrack(queue[i], queue, preserveRepeat = true)
         }
     }
     private fun onEnded() {
+        // 循环是音乐队列的默认行为；播客单集仍按「播完不自动连下一集」处理。
+        if (currentEpisode != null) {
+            if (episodeIndex < episodeQueue.size - 1) next()
+            return
+        }
         when (repeat) {
             RepeatMode.ONE -> { service?.seekTo(0); service?.togglePlayPause() }
-            RepeatMode.OFF -> if ((currentEpisode?.let { episodeIndex } ?: queueIndex) < ((currentEpisode?.let { episodeQueue.size } ?: queue.size) - 1)) next()
+            RepeatMode.OFF -> if (queueIndex < queue.size - 1) next()
             RepeatMode.ALL -> next()
         }
     }
     fun seekTo(ms: Long) { service?.seekTo(ms) }
     fun skipBy(delta: Long) { service?.skipBy(delta) }
     fun changeSpeed(v: Float) { speed = v; service?.setSpeed(v); viewModelScope.launch { settingsStore.setSpeed(v) } }
-    fun changeRepeat(v: RepeatMode) { repeat = v; service?.setRepeat(v) }
+    fun changeRepeat(v: RepeatMode) {
+        repeat = v; repeatUserOverride = true; service?.setRepeat(v)
+    }
     fun toggleShuffle() { shuffle = !shuffle; service?.setShuffle(shuffle) }
     fun setSleep(minutes: Int) { sleepMinutes = minutes; service?.setSleep(minutes); viewModelScope.launch { settingsStore.setSleep(minutes) } }
 

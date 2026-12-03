@@ -164,7 +164,7 @@ fun HomeScreen(vm: NovaBeatViewModel, onSettings: () -> Unit) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(recommend, key = { it.id }) { track ->
                         Column(Modifier.width(cardWidth)
-                            .clickable(role = Role.Button) { vm.playTrack(track, recommend) }) {
+                            .clickable(role = Role.Button) { vm.playTrack(track, recommend, fromRecommend = true) }) {
                             Artwork(track.coverUrl, cardWidth)
                             Spacer(Modifier.height(8.dp))
                             Text(track.title, style = MaterialTheme.typography.titleSmall, maxLines = 1,

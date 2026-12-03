@@ -326,6 +326,22 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                     reduceMotion = settings.reduceMotion,
                 )
             }
+            // 播放失败时给一个真正能点的入口，而不是只留一句「正在尝试自动换源」。
+            if (vm.playbackError != null) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.errorContainer)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(vm.playbackError!!, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.weight(1f), maxLines = 2)
+                    TextButton(onClick = { vm.retryCurrent() }) { Text("重试") }
+                }
+                Spacer(Modifier.height(gap * 0.4f))
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(((preview ?: pos.toFloat()).toLong()).asClock(), style = MaterialTheme.typography.labelSmall)
                 Text(duration.asClock(), style = MaterialTheme.typography.labelSmall)
