@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write  # 临时：把 APK 推到 ci-asset 分支供取包，随后恢复为 read
+  contents: read
 
 jobs:
   build:
@@ -70,17 +70,6 @@ jobs:
           if-no-files-found: warn
 
 
-      - name: Publish build log to branch
-        if: always()
-        run: |
-          set -e
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout --orphan ci-log
-          git rm -rf --cached . > /dev/null 2>&1 || true
-          git add -f build-output.log ci-errors.txt
-          git commit -q -m "ci: build log"
-          git push -f origin ci-log
 
       - name: Upload APK artifact
         if: always()
@@ -89,19 +78,3 @@ jobs:
           name: novabeat-release-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: warn
-
-      - name: Publish APK to asset branch
-        if: success()
-        run: |
-          set -e
-          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
-          OUT="NovaBeat-Fix-26.5.20-Alpha.20261203.1-release.apk"
-          cp "$APK" "/tmp/$OUT"
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout --orphan ci-asset
-          git rm -rf --cached . > /dev/null 2>&1 || true
-          cp "/tmp/$OUT" "./$OUT"
-          git add -f "./$OUT"
-          git commit -q -m "ci: publish release apk"
-          git push -f origin ci-asset
