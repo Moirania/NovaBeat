@@ -36,6 +36,9 @@ import com.novabeat.music.data.lyrics.LyricParser
 import com.novabeat.music.data.remote.CustomSourceApi
 import com.novabeat.music.data.remote.Http
 import com.novabeat.music.data.remote.JsConfigParser
+import com.novabeat.music.data.remote.LxScriptHost
+import com.novabeat.music.data.remote.LxScriptSource
+import com.novabeat.music.data.remote.LxSourceStore
 import com.novabeat.music.data.settings.LyricLayout
 import com.novabeat.music.data.settings.UserSettings
 import com.novabeat.music.di.AppGraph
@@ -55,6 +58,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.random.Random
@@ -66,6 +70,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     private val library = graph.library
     private val settingsStore = graph.settings
     private val downloadManager = graph.downloads
+    private val lxStore = LxSourceStore(app)
+    private val lxHost by lazy { LxScriptHost.get(app) }
 
     private var service: PlaybackService? = null
     private var bound = false
@@ -112,6 +118,9 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     var customSources by mutableStateOf<List<CustomSource>>(emptyList()); private set
     /** 音源导入的可见进度与结果：面板内持久显示，不依赖会被 BottomSheet 盖住的 Snackbar。 */
     var sourceImport by mutableStateOf(SourceImportState.IDLE); private set
+    /** 用户导入的 LX / 洛雪音源脚本。 */
+    var lxSources by mutableStateOf<List<LxScriptSource>>(emptyList()); private set
+    var lxConfig by mutableStateOf(LxSourceStore.Config()); private set
     var volume by mutableStateOf(1.0f); private set
     var backupPlatform by mutableStateOf("qq"); private set
 
@@ -168,7 +177,16 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 backupPlatform = it.backupPlatform
             }
         }
-        viewModelScope.launch { refreshLibrary() }
+        viewModelScope.launch {
+            refreshLibrary()
+            lxSources = lxStore.all()
+            lxConfig = lxStore.config()
+            lxStore.activeScript()?.let { script ->
+                runCatching { lxHost.load(script) }.onFailure { e ->
+                    android.util.Log.w("NovaBeat", "LX 脚本初始化失败", e)
+                }
+            }
+        }
         val intent = Intent(app, PlaybackService::class.java)
         app.startService(intent)
         app.bindService(intent, connection, android.content.Context.BIND_AUTO_CREATE)
@@ -336,6 +354,119 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     fun setSeekStyle(v: SeekStyle) = viewModelScope.launch { settingsStore.setSeekStyle(v) }
 
     // ---- 用户导入的公开音源 ----
+    /** 导入 LX / 洛雪音源脚本：在 WebView 运行时里真正执行，验证 inited 后保存。 */
+    private fun importLxScript(text: String, displayName: String) = viewModelScope.launch {
+        sourceImport = SourceImportState.running(0.45f, "初始化脚本运行时（WebView）")
+        val result = withContext(Dispatchers.IO) {
+            runCatching { lxHost.load(text, timeoutMs = 18_000) }.getOrElse { e -> Result.failure(e) }
+        }
+        val init = result.getOrNull()
+        if (init == null) {
+            sourceImport = SourceImportState.done(false,
+                "脚本装载失败：${(result.exceptionOrNull()?.message ?: lxHost.lastError ?: "未知原因").take(160)}")
+            return@launch
+        }
+        sourceImport = SourceImportState.running(0.82f, "写入音源库")
+        delay(80)
+        val m = LxSourceStore.meta(text)
+        val name = m["name"]?.take(40)?.ifBlank { null }
+            ?: displayName.substringAfterLast('/').substringBeforeLast('.', "LX 音源")
+        val id = "lx_" + (name + m["version"].orEmpty()).hashCode().toString().replace("-", "n")
+        val src = LxScriptSource(
+            id = id,
+            name = name,
+            version = m["version"].orEmpty(),
+            author = m["author"].orEmpty(),
+            homepage = m["homepage"].orEmpty().ifBlank { m["repository"].orEmpty() },
+            description = m["description"].orEmpty(),
+            fileName = displayName,
+            actions = init.actions.toList(),
+            sources = init.sources,
+            enabled = true,
+        )
+        withContext(Dispatchers.IO) { lxStore.save(src, text) }
+        lxSources = lxStore.all()
+        lxConfig = lxStore.config()
+        val caps = if (init.sources.isEmpty()) "未声明音源" else init.sources.values.joinToString("、")
+        sourceImport = SourceImportState.done(true,
+            "已载入洛雪脚本「$name」${m["version"]?.let { " $it" }.orEmpty()}；支持：$caps；动作：${init.actions.joinToString("、").ifBlank { "无" }}")
+    }
+
+    fun removeLxSource(id: String) = viewModelScope.launch {
+        withContext(Dispatchers.IO) { lxStore.remove(id) }
+        lxSources = lxStore.all()
+        sourceImport = SourceImportState.done(true, "已移除该脚本音源；当前运行时将在下次启动重新装载")
+    }
+
+    fun setLxConfig(enabled: Boolean, source: String, quality: String) = viewModelScope.launch {
+        val c = LxSourceStore.Config(enabled, source, quality)
+        withContext(Dispatchers.IO) { lxStore.setConfig(c) }
+        lxConfig = c
+        if (enabled) {
+            sourceImport = SourceImportState.running(0.5f, "装载脚本音源")
+            val script = withContext(Dispatchers.IO) { lxStore.activeScript() }
+            if (script != null) {
+                val r = withContext(Dispatchers.IO) { runCatching { lxHost.load(script) }.getOrNull() }
+                sourceImport = SourceImportState.done(r?.isSuccess == true,
+                    if (r?.isSuccess == true) "脚本音源已启用" else "脚本装载失败：${r?.exceptionOrNull()?.message?.take(120) ?: "未知原因"}")
+            } else {
+                sourceImport = SourceImportState.done(false, "还没有导入脚本音源")
+            }
+        } else {
+            sourceImport = SourceImportState.done(true, "脚本音源已停用；现有音源不受影响")
+        }
+    }
+
+    /**
+     * 调用 LX 脚本的 musicUrl 动作取直链。
+     *
+     * 官方协议里脚本只声明 musicUrl、不提供搜索，因此这里把 NovaBeat 搜索到的 Track
+     * 映射成洛雪体系的 musicInfo（songmid / name / singer / source），由脚本补链。
+     * songmid 用平台原始 id：网易云数字 id 最可靠；其它平台用清洗后的曲名兜底，
+     * 脚本取不到时会返回失败，自动回退到现有音源链路，不会卡住播放。
+     */
+    private suspend fun scriptResolve(track: Track): List<String> {
+        val active = lxStore.active() ?: return emptyList()
+        if (!active.actions.contains("musicUrl")) return emptyList()
+        val cfg = lxStore.config()
+        val source = when (track.source) {
+            MusicSource.NETEASE -> "wy"
+            MusicSource.BACKUP -> cfg.defaultSource.takeIf { it != "wy" } ?: "tx"
+            else -> cfg.defaultSource
+        }
+        val songmid = track.id
+            .removePrefix("netease_").removePrefix("backup|").removePrefix("bili_")
+            .substringBefore('|').trim()
+            .ifBlank { track.title }
+        val musicInfo = JSONObject()
+            .put("songmid", songmid)
+            .put("name", track.title)
+            .put("singer", track.artist)
+            .put("album", track.album)
+            .put("source", source)
+            .put("interval", (track.durationMs / 1000).toString())
+            .put("picUrl", track.coverUrl)
+        val data = JSONObject()
+            .put("source", source)
+            .put("action", "musicUrl")
+            .put("info", JSONObject().put("type", cfg.quality).put("musicInfo", musicInfo))
+        val raw = lxHost.request(data.toString(), timeoutMs = 12_000) ?: return emptyList()
+        return runCatching {
+            val t = raw.trim()
+            when {
+                t.startsWith(""") -> JSONObject("{"v":$t}").optString("v").takeIf { it.startsWith("http") }?.let { listOf(it) }
+                t.startsWith("{") -> {
+                    val j = JSONObject(t)
+                    val u = j.optString("url").ifBlank { j.optString("musicUrl") }
+                        .ifBlank { j.optString("data") }
+                    if (u.startsWith("http")) listOf(u) else emptyList()
+                }
+                t.startsWith("http") -> listOf(t.removeSuffix("""))
+                else -> emptyList()
+            }
+        }.getOrDefault(emptyList()).filter { it.startsWith("http") }
+    }
+
     /**
      * 导入音源配置：.json 严格 JSON，.js 走声明式 JS 规范化（不执行脚本）。
      * 读取、解析、校验、写入四个阶段都有可见进度与明确结果，失败不再静默。
@@ -352,6 +483,11 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         delay(90)
         val outcome = withContext(Dispatchers.Default) { JsConfigParser.toJson(text) }
         if (outcome.json == null) {
+            // 不是声明式配置：尝试按 LX Music 自定义源脚本装载。
+            if (LxSourceStore.looksLikeLx(text)) {
+                importLxScript(text, displayName)
+                return@launch
+            }
             sourceImport = SourceImportState.done(false, outcome.reason)
             return@launch
         }
@@ -564,11 +700,14 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             val urls = withTimeoutOrNull(7_000) {
                 val a = async { runCatching { music.resolveUrls(track, s) }.getOrDefault(emptyList()) }
                 val b = async { runCatching { music.resolveByQuery(track.title, track.artist, s) }.getOrDefault(emptyList()) }
+                val c = async { runCatching { scriptResolve(track) }.getOrDefault(emptyList()) }
                 try {
-                    val first = select<List<String>> { a.onAwait { it }; b.onAwait { it } }
+                    val first = select<List<String>> { a.onAwait { it }; b.onAwait { it }; c.onAwait { it } }
                     if (first.isNotEmpty()) first
-                    else (if (a.isCompleted) b.await() else a.await())
-                } finally { a.cancel(); b.cancel() }
+                    else listOf(a, b, c)
+                        .map { d -> runCatching { d.await() }.getOrDefault(emptyList()) }
+                        .firstOrNull { it.isNotEmpty() } ?: emptyList()
+                } finally { a.cancel(); b.cancel(); c.cancel() }
             }.orEmpty()
             resolving = false; resolvingId = null
             if (urls.isEmpty()) {

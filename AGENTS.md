@@ -76,6 +76,16 @@ NovaBeat 为音乐与播客融合的 Android 应用，从零重写，使用 Mate
 - 在线接口只使用官方或用户明确提供的地址，并在文档中写明来源与使用限制。
 
 
+## LX / 洛雪脚本音源运行时（同版本修订）
+
+- 用户导入的 `.js` 分两类：`JsConfigParser` 处理**声明式配置**（不执行代码）；含 `@name` 元信息且命中 `EVENT_NAMES` / `musicUrl` 等特征的，按 **LX Music 自定义源脚本**走 `LxScriptHost`。
+- 运行时用 **Android 系统 WebView**（不引第三方 JNI 引擎）：脚本目标环境本就是移动端 WebView 沙箱，依赖 `window` / `document.getElementsByTagName('script')[0].innerText` / `navigator`，系统 V8 与它同源；同时零新增依赖、包体积不增长。宿主页面必须自带 `<script>` 标签，否则混淆脚本的自检会抛错。
+- 所有 WebView 操作在主线程；`@JavascriptInterface` 回调在 JavaBridge 线程，回 JS 一律 `main.post`；网络请求放 IO 线程池；调用方用 `CompletableDeferred` 挂起等待，禁止在主线程等网络。
+- 宿主协议按官方规范实现 `globalThis.lx`：`EVENT_NAMES` / `env='mobile'` / `version` / `on` / `send` / `request` / `utils` / `currentScriptInfo`。`on('request', handler)` 的 handler 返回 Promise，JS 层 `__nbInvoke` 用 `.then` 把结果回传 `__nbHost.resolve/reject`。`send('inited', { sources })` 用来判定脚本有效并展示它声明的平台与动作。
+- **能力边界**：脚本只获得「按它指定的 URL 发 HTTP 请求」与纯本地计算（md5 / 随机字节 / AES）。不暴露文件、账号、Cookie、应用内部对象；`allowFileAccess` / `allowContentAccess` 关闭。不提供破解付费、DRM 或地区限制的能力。`rsaEncrypt` 未实现公钥解析，返回空。
+- 官方协议里脚本通常只声明 `musicUrl`、不提供搜索，因此 `scriptResolve()` 把 NovaBeat 的 Track 映射成洛雪 `musicInfo`（`songmid` 优先用平台原始 id），作为**第三条并行取流通道**；脚本取不到时自动回退现有音源，不阻塞起播。平台与音质在设置里可配。
+- R8 必须保留 `@JavascriptInterface` 方法名与 `LxScriptSource` 的 Gson 反射字段，否则 release 包里脚本静默失效。
+
 ## Fix-26.5.20-Alpha.20261203.0 追加契约
 
 - **设置面板反馈**：`ModalBottomSheet` 是独立窗口，主 `Scaffold` 的 `SnackbarHost` 会被完全盖住。面板打开时必须把同一个 `SnackbarHostState` 的宿主渲染在 sheet 内（`Box` + `SnackbarHost(align BottomCenter)`），同时让 `MainScaffold` 的 `snackbarHost` 在 `showSettings` 为 true 时不渲染，保证**单一宿主**，避免两个 host 抢同一条消息。设置页里所有操作的反馈都依赖这条。

@@ -16,3 +16,9 @@
 -dontwarn org.openjsse.**
 -dontwarn org.xmlpull.**
 -dontwarn java.lang.invoke.**
+
+# LX 音源脚本：WebView 的 @JavascriptInterface 方法名不能被混淆；Gson 反射的模型要保留。
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class com.novabeat.music.data.remote.LxScriptSource { *; }

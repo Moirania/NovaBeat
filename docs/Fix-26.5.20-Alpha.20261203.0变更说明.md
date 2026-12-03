@@ -51,3 +51,40 @@
 - 验证止于编译、R8、打包、签名一致性与包内容校验。构建环境无真机、连不上国内音源 CDN。
 - 起播是否真的变快、真实 `.js` 配置的兼容性、GBK 回退在个别 DocumentsProvider 上的表现、Snackbar 在各厂商系统里的层级，仍需实机确认。
 - 在线内容遵循对应平台规则。应用不提供密钥、账号、规避付费 / DRM / 地区限制的方案。本版本不宣称无任何 Bug。
+
+---
+
+## 修订（同版本覆盖，未新增版本号）
+
+用户导入 `sixyin-music-source-v1.0.7洛雪音乐源.js` 后看到「这是带可执行逻辑的 JS 脚本，不是声明式配置」。上一版把提示修到可见了，但脚本仍然不能用。本轮按「完整支持洛雪脚本」重构建，版本号不变。
+
+### 为什么是脚本，不是配置
+
+这份 1.4 MB / 14 行的文件是 obfuscator 混淆的 **LX Music 自定义源脚本**：头部 `@name 六音音源` 等元信息，`_0x4547()` 是字符串表，`_0x264d()` 做 base64 + RC4 运行时解密，接口地址、签名与字段映射都在运行时还原，静态提取不到。它还依赖 `window` 与 `document.getElementsByTagName('script')[0].innerText`（混淆自检），并注册 `globalThis.lx.on('request', handler)`。
+
+沙盒里用 Node 注入 `lx` 宿主后完整执行，拿到它 `send('inited')` 的声明：
+
+```
+status:false, sources: kw / kg / tx / wy / mg
+每个源的 actions 都只有 ["musicUrl"]，qualitys 为 128k / 320k / flac / flac24bit 的子集
+```
+
+即：**脚本不提供搜索，只负责按歌曲信息补播放直链**，与官方自定义源协议一致。
+
+### 实现
+
+- 新增 `LxScriptHost`：用 Android 系统 WebView 作为运行时（零新增依赖、包体积不变、V8 与脚本目标环境同源）。宿主页面自带 `<script>` 标签满足自检；所有 WebView 操作在主线程，`@JavascriptInterface` 回调跨线程回 JS，网络请求在 IO 线程池。
+- 按官方规范注入 `globalThis.lx`：`EVENT_NAMES`、`env='mobile'`、`version`、`on`、`send`、`request`、`utils`、`currentScriptInfo`。`on('request')` 的 handler 返回 Promise，由 JS 层 `__nbInvoke` 的 `.then` 把结果回传宿主；`send('inited', { sources })` 用于判定脚本有效并展示它支持的平台与动作。
+- `lx.request` 支持 `method` / `headers` / `body` / `timeout`，`lx.utils` 提供 `buffer.from` / `bufToString` 与 `md5` / `randomBytes` / `aesEncrypt` 纯本地计算。`rsaEncrypt` 未实现公钥解析，如实返回空。
+- 新增 `LxSourceStore`：脚本正文写 `<id>.js`，元信息写 `index.json`，设置里可启用/停用、选默认平台（wy/tx/kg/kw/mg）与音质（128k/320k/flac/flac24bit）、移除脚本。
+- 导入流程：`.json` 严格配置 → `.js` 声明式配置（`JsConfigParser`，不执行代码）→ 命中 `@name` + `EVENT_NAMES`/`musicUrl` 特征的按 LX 脚本装载；进度卡片新增「初始化脚本运行时（WebView）」阶段，成功显示脚本名、版本、支持平台与动作，失败给出具体原因。
+- 取流：新增 `scriptResolve()` 作为**第三条并行通道**，把 NovaBeat 搜索到的 Track 映射成洛雪 `musicInfo`（`songmid` 优先用平台原始 id，`source` 按来源映射到 wy/tx/...），调用 `action:'musicUrl'`。脚本取不到链时自动回退现有音源，不阻塞起播。
+- R8 补 `@JavascriptInterface` 方法名与 `LxScriptSource` 反射字段的 keep 规则。
+
+### 能力边界（如实）
+
+- 脚本是用户主动导入的第三方代码，只获得「按它指定的 URL 发 HTTP 请求」与本地计算能力；不接触文件、账号、Cookie 或应用内部对象，`allowFileAccess` / `allowContentAccess` 关闭。
+- 脚本自己的服务端是否在线、是否需要签名或会员、返回什么码率，由服务方决定。应用不提供密钥、账号或规避付费 / DRM / 地区限制的方案。
+- `songmid` 对网易云数字 id 最可靠；其它平台的 id 不是洛雪体系的 songmid，脚本可能取不到链，这是预期回退而不是故障。
+- 验证止于编译、R8、打包、签名一致性与包内容校验。构建环境无真机、连不上音源服务端：**脚本是否真的能出声、WebView 在各厂商 ROM 上的初始化、1.4 MB 脚本经 `evaluateJavascript` 的装载耗时**都需实机确认。
+

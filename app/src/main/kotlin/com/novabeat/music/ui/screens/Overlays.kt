@@ -330,8 +330,8 @@ fun SettingsSheet(
                 item { SourceImportProgress(vm.sourceImport) { vm.dismissSourceImport() } }
             }
             item {
-                Text("应用不内置未经验证的第三方接口。可导入 .json 严格配置，或 .js 声明式配置"
-                    + "（只解析对象字面量，不执行脚本）；也可把本机音频加进曲库。"
+                Text("应用不内置未经验证的第三方接口。可导入 .json 严格配置、.js 声明式配置，"
+                    + "或洛雪 / LX 音源脚本（见下一节）；也可把本机音频加进曲库。"
                     + "请求由本机直接发出，可用性由服务方决定。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -394,6 +394,74 @@ fun SettingsSheet(
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         TextButton(onClick = { vm.removeCustomSource(src.id) }) { Text("移除") }
+                    }
+                }
+            }
+            item { GroupLabel("洛雪 / LX 脚本音源") }
+            item {
+                Text("导入 .js 音源脚本时，会在隔离的 WebView 运行时里按官方自定义源协议执行："
+                    + "脚本只获得「按它指定的 URL 发 HTTP 请求」和本地计算能力，不接触文件、账号或应用内部对象。"
+                    + "这类脚本通常只声明 musicUrl（补播放直链），搜索仍由现有音源完成。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    FilterChip(
+                        selected = vm.lxConfig.enabled,
+                        onClick = { vm.setLxConfig(!vm.lxConfig.enabled, vm.lxConfig.defaultSource, vm.lxConfig.quality) },
+                        label = { Text(if (vm.lxConfig.enabled) "已启用脚本音源" else "已停用脚本音源") },
+                    )
+                    Text("(${vm.lxSources.size} 个脚本)", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("默认平台（歌曲来自其它音源时使用）",
+                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(listOf("wy" to "网易", "tx" to "企鹅", "kg" to "酷狗", "kw" to "酷我", "mg" to "咪咕"),
+                            key = { it.first }) { (code, label) ->
+                            FilterChip(selected = vm.lxConfig.defaultSource == code,
+                                onClick = { vm.setLxConfig(vm.lxConfig.enabled, code, vm.lxConfig.quality) },
+                                label = { Text(label, maxLines = 1) })
+                        }
+                    }
+                    Text("默认音质", style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 6.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(listOf("128k", "320k", "flac", "flac24bit"), key = { it }) { q ->
+                            FilterChip(selected = vm.lxConfig.quality == q,
+                                onClick = { vm.setLxConfig(vm.lxConfig.enabled, vm.lxConfig.defaultSource, q) },
+                                label = { Text(q, maxLines = 1) })
+                        }
+                    }
+                }
+            }
+            if (vm.lxSources.isEmpty()) {
+                item {
+                    Text("还没有脚本音源。点「导入音源配置」选中 .js 文件即可载入；"
+                        + "脚本是否可用由它自己的服务端决定，不提供破解付费或绕过地区限制的能力。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                items(vm.lxSources, key = { it.id }) { src ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${src.name} ${src.version}".trim(),
+                                style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                            Text(
+                                "来源：${src.sources.values.joinToString("、").ifBlank { "未声明" }}"
+                                    + " · 动作：${src.actions.joinToString("、").ifBlank { "无" }}"
+                                    + if (src.author.isNotBlank()) " · ${src.author}" else "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                        }
+                        TextButton(onClick = { vm.removeLxSource(src.id) }) { Text("移除") }
                     }
                 }
             }
