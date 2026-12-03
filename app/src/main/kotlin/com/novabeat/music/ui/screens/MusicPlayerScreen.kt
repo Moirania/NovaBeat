@@ -23,6 +23,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -300,18 +301,22 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                 // B站视频模式：合并流带画面，SurfaceView 覆盖在封面/歌词之上。
                 // 关闭开关或切到别的音源时该层消失，startPlayback 会解绑上一块画面。
                 if (settings.biliVideoMode && track?.source == MusicSource.BILIBILI && vm.playbackError == null) {
-                    // 横屏稿件本来就是 16:9；竖屏（刷视频那种 9:16）稿件按真实比例给容器，
-                    // 不再用整屏 fillMaxSize 把它压扁或留成全黑。比例由播放器 onVideoSizeChanged 上报。
+                    // 比例交给 Compose 自己按父约束算最大内接矩形：
+                    // 横屏 16:9 上下留边，竖屏 9:16 竖向铺开，平板/横屏分栏下也不会用
+                    // 满屏 Dp 去 hardcode 尺寸导致裁切或拉伸。
                     val ratio by vm.videoRatio.collectAsState()
-                    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        val target = ratio ?: (16f / 9f)
-                        val (w, h) = if (settings.videoAspect.isFill) maxWidth to maxHeight
-                        else if (maxWidth / maxHeight > target) (maxHeight * target) to maxHeight
-                        else maxWidth to (maxWidth / target)
+                    val target = (ratio ?: (16f / 9f)).coerceIn(0.30f, 3.20f)
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         AndroidView(
-                            factory = { ctx -> SurfaceView(ctx).also { vm.attachVideoSurface(it) } },
+                            factory = { ctx -> SurfaceView(ctx).apply {
+                                // 部分平板 / GPU 合成下 SurfaceView 会被窗口背景盖住；
+                                // 放到媒体叠层，保证画面在背景之上、UI 之下。
+                                setZOrderMediaOverlay(true)
+                            }.also { vm.attachVideoSurface(it) } },
                             update = { sv -> vm.attachVideoSurface(sv) },
-                            modifier = Modifier.size(w, h).background(Color.Black),
+                            modifier = if (settings.videoAspect.isFill)
+                                Modifier.fillMaxSize().background(Color.Black)
+                            else Modifier.aspectRatio(target).background(Color.Black),
                         )
                     }
                 }

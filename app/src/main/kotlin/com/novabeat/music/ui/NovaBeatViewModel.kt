@@ -312,6 +312,13 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     val videoRatio: kotlinx.coroutines.flow.StateFlow<Float?> = _videoRatio
     /** fnval=0 没给 durl 时，dash 的多组 (video, audio) 分离流暂存到起播。 */
     private var pendingDashPairs: List<Pair<String, String>> = emptyList()
+    /**
+     * 视频模式专用缓存：resolvedCache 里存的是纯音频 dash.audio（预取也是纯音频），
+     * 命中它就会绕过视频取流 → 有声音、SurfaceView 全黑，这正是「部分视频渲染不出来」的根因。
+     * 视频链路单独缓存 (video, audio) 组与合并流，命中仍零网络起播，但一定带画面。
+     */
+    private val videoPairCache = LinkedHashMap<String, List<Pair<String, String>>>(32, 0.75f, true)
+    private val videoCombinedCache = LinkedHashMap<String, List<String>>(32, 0.75f, true)
     var volume by mutableStateOf(1.0f); private set
     var backupPlatform by mutableStateOf("qq"); private set
 
@@ -952,6 +959,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         settingsStore.setBiliVideoMode(v)
         // 音频/视频用的不是同一条直链，切换时清掉缓存，下次点歌重新取流。
         resolvedCache.clear()
+        videoPairCache.clear()
+        videoCombinedCache.clear()
         snack = if (v) "B站视频画面已开启，重新点歌生效" else "已切回纯音频模式"
     }
     fun loadMoreSearch() {
@@ -1441,6 +1450,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                     if (goodCombined.isNotEmpty()) {
                         AppLog.i(AppLog.Tag.PLAYBACK,
                             "403 降档重取：${track.id} 合并流 ${goodCombined.size} 条候选")
+                        videoCombinedCache[track.id] = goodCombined
+                        videoPairCache.remove(track.id)
                         resolvedCache[track.id] = goodCombined
                         playbackError = null
                         snack = "已切换低码率/主站线路，正在恢复播放"
@@ -1451,6 +1462,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                     if (pairs.isNotEmpty()) {
                         AppLog.i(AppLog.Tag.PLAYBACK,
                             "403 降档重取：${track.id} dash ${pairs.size} 组候选")
+                        videoPairCache[track.id] = pairs
+                        videoCombinedCache.remove(track.id)
                         playbackError = null
                         snack = "已切换低码率/主站线路，正在恢复播放"
                         playOrPendingPair(item, pairs.map { it.first }.distinct(),
@@ -1493,6 +1506,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     fun retryCurrent() {
         val track = currentTrack ?: return
         resolvedCache.remove(track.id)
+        videoPairCache.remove(track.id)
+        videoCombinedCache.remove(track.id)
         fallbackTried.remove(track.id)
         playbackError = null
         AppLog.i("PLAYBACK", "用户手动重试 ${track.id}")
@@ -1521,6 +1536,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             queue = list.ifEmpty { listOf(track) }
             queueIndex = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
             currentEpisode = null
+            val wantVideo = _settings.value.biliVideoMode && track.source == MusicSource.BILIBILI
             val direct = track.url.takeIf {
                 it.startsWith("http") || it.startsWith("content://") || it.startsWith("file://")
             }
@@ -1528,7 +1544,23 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             // 缓存/直链里若全是已失败的地址，不再直接起播，而是继续往下重新解析。
             val directOk = direct?.takeIf { urlKey(it) !in failedUrls }
             val cachedOk = cached?.filter { urlKey(it) !in failedUrls }?.takeIf { it.isNotEmpty() }
-            if (directOk != null || cachedOk != null) {
+            if (wantVideo) {
+                // 视频模式绝不复用纯音频缓存/直链，否则 SurfaceView 收不到视频轨 → 整屏黑。
+                videoCombinedCache[track.id]?.filter { urlKey(it) !in failedUrls }
+                    ?.takeIf { it.isNotEmpty() }?.let {
+                        pendingDashPairs = emptyList()
+                        AppLog.i(AppLog.Tag.PLAYBACK, "命中视频合并流缓存：${track.id}")
+                        startPlayback(track, it)
+                        return@launch
+                    }
+                videoPairCache[track.id]?.filter { urlKey(it.first) !in failedUrls }
+                    ?.takeIf { it.isNotEmpty() }?.let {
+                        pendingDashPairs = it
+                        AppLog.i(AppLog.Tag.PLAYBACK, "命中 dash 分离流缓存：${track.id}，${it.size} 组")
+                        startPlayback(track, it.map { p -> p.second }.distinct())
+                        return@launch
+                    }
+            } else if (directOk != null || cachedOk != null) {
                 startPlayback(track, directOk?.let { listOf(it) } ?: cachedOk!!)
                 return@launch
             }
@@ -1591,6 +1623,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                         when {
                             st == null -> emptyList()
                             st.combined.isNotEmpty() -> {
+                                videoCombinedCache[probe.id] = st.combined
+                                videoPairCache.remove(probe.id)
                                 AppLog.i(AppLog.Tag.PLAYBACK,
                                     "视频合并流 ${st.combined.size} 条候选（upos 主站优先）")
                                 st.combined
@@ -1599,6 +1633,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                                 // 返回非空音频，避免 select 被「按曲名换源 / 插件」的纯音频通道抢走，
                                 // 否则 SurfaceView 又收不到视频轨 → 整屏黑。
                                 pendingDashPairs = st.pairs()
+                                videoPairCache[probe.id] = st.pairs()
+                                videoCombinedCache.remove(probe.id)
                                 AppLog.i(AppLog.Tag.PLAYBACK,
                                     "durl 为空，dash 分离流 ${pendingDashPairs.size} 组候选")
                                 st.audio.take(6)
@@ -1613,11 +1649,25 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 val c = async { runCatching { scriptResolve(probe) }.getOrDefault(emptyList()) }
                 val d = async { runCatching { mfApi.resolve(probe) }.getOrDefault(emptyList()) }
                 try {
-                    val first = select<List<String>> { a.onAwait { it }; b.onAwait { it }; c.onAwait { it }; d.onAwait { it } }
-                    if (first.isNotEmpty()) first
-                    else listOf(a, b, c, d)
-                        .map { x -> runCatching { x.await() }.getOrDefault(emptyList()) }
-                        .firstOrNull { it.isNotEmpty() } ?: emptyList()
+                    if (s.biliVideoMode && track.source == MusicSource.BILIBILI) {
+                        // 视频取流要打 2~4 次 playurl，常比「按曲名换源 / 插件」慢。
+                        // 旧 select 会被更快的纯音频通道抢走 → 有声音无画面。
+                        // 视频模式必须等视频通道先出结果，空了才允许音频兜底。
+                        val v = runCatching { a.await() }.getOrDefault(emptyList())
+                        if (v.isNotEmpty()) v
+                        else {
+                            AppLog.w(AppLog.Tag.PLAYBACK, "视频流未取到，退回音频兜底：${track.id}")
+                            listOf(b, c, d)
+                                .map { x -> runCatching { x.await() }.getOrDefault(emptyList()) }
+                                .firstOrNull { it.isNotEmpty() } ?: emptyList()
+                        }
+                    } else {
+                        val first = select<List<String>> { a.onAwait { it }; b.onAwait { it }; c.onAwait { it }; d.onAwait { it } }
+                        if (first.isNotEmpty()) first
+                        else listOf(a, b, c, d)
+                            .map { x -> runCatching { x.await() }.getOrDefault(emptyList()) }
+                            .firstOrNull { it.isNotEmpty() } ?: emptyList()
+                    }
                 } finally { a.cancel(); b.cancel(); c.cancel(); d.cancel() }
             }.orEmpty()
             resolving = false; resolvingId = null
@@ -1632,7 +1682,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 playbackError = "这首暂时没有可播链接"
                 return@launch
             }
-            resolvedCache[track.id] = good
+            if (!wantVideo) resolvedCache[track.id] = good
             startPlayback(track, good)
         }
     }

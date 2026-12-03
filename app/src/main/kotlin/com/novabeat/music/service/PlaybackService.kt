@@ -144,6 +144,8 @@ class PlaybackService : Service() {
     private var pairCandidates: List<Pair<String, String>> = emptyList()
     private var pairIndex = 0
     private var pairMode = false
+    /** 是否收到过视频尺寸上报；没收到说明该组编码/线路的设备解码器没起来。 */
+    @Volatile private var videoSeen = false
     private var current: PlayItem? = null
     private var compatSession: MediaSessionCompat? = null
     private var coverBitmap: Bitmap? = null
@@ -205,6 +207,7 @@ class PlaybackService : Service() {
                 notifyNow(); updateCompatState()
             }
             override fun onVideoSizeChanged(videoSize: VideoSize) {
+                videoSeen = true
                 val w = videoSize.width.toFloat()
                 val h = videoSize.height.toFloat()
                 if (w <= 0f || h <= 0f) { _videoRatio.value = null; return }
@@ -521,14 +524,42 @@ class PlaybackService : Service() {
         _progress.value = item.startMs to item.durationMs
         loadCover(item.coverUrl)
         startPairCandidate()
+        scheduleVideoWatchdog()
         _errors.value = null
         AppLog.i(AppLog.Tag.PLAYBACK,
             "dash 分离流合并起播 ${item.title}，${pairCandidates.size} 组候选（403 自动换线路）")
         notifyNow(); updateCompatState()
     }
 
+    /**
+     * 设备解码兜底：B站 dash.video 混有 AVC / HEVC / AV1，老手机与部分平板的
+     * MediaCodec 硬解不支持后两者，音频照常播但画面永远不出来（onVideoSizeChanged 不回调）。
+     * 3.5 秒还没收到视频尺寸就自动换下一组线路/编码，直到出画面或候选耗尽。
+     */
+    private fun scheduleVideoWatchdog() {
+        val gen = playGeneration
+        val idx = pairIndex
+        scope.launch {
+            kotlinx.coroutines.delay(3500)
+            if (gen != playGeneration || !pairMode || videoSeen) return@launch
+            // 期间若 403 已经切过组，重新计时，避免一次跳掉两组。
+            if (pairIndex != idx) { scheduleVideoWatchdog(); return@launch }
+            if (pairIndex + 1 >= pairCandidates.size) {
+                AppLog.w(AppLog.Tag.PLAYBACK,
+                    "视频轨始终未就绪（${pairCandidates.size} 组候选），疑似设备解码器不支持该编码")
+                return@launch
+            }
+            pairIndex++
+            AppLog.w(AppLog.Tag.PLAYBACK,
+                "视频轨未就绪，自动切换下一组线路 ${pairIndex + 1}/${pairCandidates.size}（编码兼容）")
+            startPairCandidate()
+            scheduleVideoWatchdog()
+        }
+    }
+
     private fun startPairCandidate() {
         val (v, a) = pairCandidates.getOrNull(pairIndex) ?: return
+        videoSeen = false
         val factory = ProgressiveMediaSource.Factory(mediaDataSource)
         val videoSource = factory.createMediaSource(MediaItem.Builder().setUri(v).build())
         val audioSource = factory.createMediaSource(MediaItem.Builder().setUri(a).build())

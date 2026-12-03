@@ -293,6 +293,10 @@ class BilibiliApi {
         if (cid == 0L) return@withContext BiliStreams()
 
         val video = mutableListOf<String>()
+        // dash.video 常有 AVC(H.264) / HEVC / AV1 多套编码。老设备与部分平板的
+        // MediaCodec 硬解不支持 HEVC/AV1：拿到视频轨也渲染不出来，音频却照常播。
+        // 这里按编码打分，AVC 优先，其余编码只作为后续候选（播放器会逐组轮换）。
+        val videoEntries = mutableListOf<Pair<String, List<String>>>()
         val audio = mutableListOf<String>()
         val combined = mutableListOf<String>()
         val tiers = listOf(intArrayOf(16, 1, 127), intArrayOf(16, 0, 80),
@@ -311,7 +315,7 @@ class BilibiliApi {
                     dash.optJSONArray("video")?.let { va ->
                         for (i in 0 until va.length()) {
                             val o = va.optJSONObject(i) ?: continue
-                            video += collectUrls(o)
+                            videoEntries += (o.optString("codecs", "") to collectUrls(o))
                         }
                     }
                     dash.optJSONArray("audio")?.let { aa ->
@@ -325,6 +329,14 @@ class BilibiliApi {
             // 已经凑够多条可播候选就停，避免为了降档多打四轮网络。
             if (combined.size >= 2 || (video.size >= 2 && audio.size >= 2)) break
         }
+        fun codecScore(c: String): Int = when {
+            c.contains("avc", true) -> 3          // H.264：兼容性最好
+            c.contains("hev", true) || c.contains("hvc", true) -> 2
+            c.contains("av01", true) || c.contains("av1", true) -> 1
+            else -> 2
+        }
+        video.addAll(videoEntries.sortedByDescending { codecScore(it.first) }
+            .flatMap { it.second })
         fun order(list: List<String>): List<String> {
             val d = list.distinct().filter { it.startsWith("http") }
             return if (d.isEmpty()) emptyList()
