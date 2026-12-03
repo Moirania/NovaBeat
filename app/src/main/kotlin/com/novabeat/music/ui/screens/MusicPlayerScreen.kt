@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -208,10 +209,13 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
             )
         }
 
-        Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 6.dp),
-        ) {
+        // 设备方向适配：横屏时把主视觉（封面/视频/歌词）放左、控制区放右分栏，
+        // 不再把所有内容塞进一根竖列导致底部按钮被高度裁掉；竖屏保持原来的单列。
+        val landscape = maxWidth > maxHeight * 1.15f
+        val controlWidth = minOf(maxWidth * 0.42f, 360.dp)
+
+        val mainContent: @Composable ColumnScope.() -> Unit = {
+
             // 顶栏用 Box 让标题绝对居中。旧写法是「左 1 图标 + 右 2 图标 + 两个 weight(1f)」，
             // 左右图标不等宽会把标题推到 W/2 - 24dp，chip 组却在 W/2，于是看着永远差一截。
             Box(Modifier.fillMaxWidth().height(48.dp)) {
@@ -294,7 +298,7 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                 }
                 // B站视频模式：合并流带画面，SurfaceView 覆盖在封面/歌词之上。
                 // 关闭开关或切到别的音源时该层消失，startPlayback 会解绑上一块画面。
-                if (settings.biliVideoMode && track?.source == MusicSource.BILIBILI) {
+                if (settings.biliVideoMode && track?.source == MusicSource.BILIBILI && vm.playbackError == null) {
                     // 横屏稿件本来就是 16:9；竖屏（刷视频那种 9:16）稿件按真实比例给容器，
                     // 不再用整屏 fillMaxSize 把它压扁或留成全黑。比例由播放器 onVideoSizeChanged 上报。
                     val ratio by vm.videoRatio.collectAsState()
@@ -311,7 +315,8 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                     }
                 }
             }
-
+        }
+        val controlContent: @Composable ColumnScope.() -> Unit = {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(track?.title ?: "还没有播放歌曲",
@@ -458,7 +463,28 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
             Spacer(Modifier.height(gap * 0.5f))
+        
         }
+
+        if (landscape) {
+            Row(
+                Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+            ) {
+                Column(Modifier.weight(1f).fillMaxHeight()) { mainContent() }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.width(controlWidth).fillMaxHeight()) { controlContent() }
+            }
+        } else {
+            Column(
+                Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+            ) {
+                mainContent()
+                controlContent()
+            }
+        }
+
     }
 
     // 长按歌词行：复制本行 / 复制全部 / 保存歌词。

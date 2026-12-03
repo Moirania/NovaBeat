@@ -140,6 +140,10 @@ class PlaybackService : Service() {
 
     private var candidates: List<String> = emptyList()
     private var candidateIndex = 0
+    /** dash 分离流的 (video, audio) 候选组；403 时换下一组 CDN 线路。 */
+    private var pairCandidates: List<Pair<String, String>> = emptyList()
+    private var pairIndex = 0
+    private var pairMode = false
     private var current: PlayItem? = null
     private var compatSession: MediaSessionCompat? = null
     private var coverBitmap: Bitmap? = null
@@ -222,12 +226,28 @@ class PlaybackService : Service() {
             }
             override fun onPlayerError(error: PlaybackException) {
                 val host = runCatching {
-                    java.net.URI(candidates.getOrNull(candidateIndex).orEmpty()).host
+                    java.net.URI(
+                        if (pairMode) pairCandidates.getOrNull(pairIndex)?.first.orEmpty()
+                        else candidates.getOrNull(candidateIndex).orEmpty()
+                    ).host
                 }.getOrNull().orEmpty()
                 // 原始错误码、底层 cause 与候选域名写进全局日志，
                 // 不再只留一句「音频地址不可用」让人猜。
                 AppLog.e(AppLog.Tag.PLAYBACK,
-                    "Media3 错误 code=${error.errorCode} host=$host cause=${error.cause?.toString()?.take(200)} msg=${error.message?.take(200)} 候选 ${candidateIndex + 1}/${candidates.size}")
+                    "Media3 错误 code=${error.errorCode} host=$host cause=${error.cause?.toString()?.take(200)} msg=${error.message?.take(200)} 候选 ${if (pairMode) "${pairIndex + 1}/${pairCandidates.size}" else "${candidateIndex + 1}/${candidates.size}"}")
+                if (pairMode) {
+                    // 分离流模式下不要退回纯音频候选（否则又变黑屏），只换下一组 CDN 线路。
+                    if (pairIndex + 1 < pairCandidates.size) {
+                        pairIndex++
+                        AppLog.w(AppLog.Tag.PLAYBACK,
+                            "切换下一组 dash 线路 ${pairIndex + 1}/${pairCandidates.size}")
+                        startPairCandidate()
+                    } else {
+                        _errors.value = friendly(error)
+                        notifyNow()
+                    }
+                    return
+                }
                 if (candidateIndex + 1 < candidates.size) {
                     // 旧逻辑 9 条候选逐条 prepare，每条 403 要等 3~4 秒，累计 30 秒以上。
                     // 现在并发探测剩余候选，只把真正返回 2xx 的地址排到前面。
@@ -405,10 +425,13 @@ class PlaybackService : Service() {
 
     /** 本次起播已经失败过的候选，交给换源逻辑排除。 */
     fun failedCandidates(): List<String> =
-        candidates.take(candidateIndex + 1).map { it }
+        if (pairMode) pairCandidates.take(pairIndex + 1).flatMap { listOf(it.first, it.second) }
+        else candidates.take(candidateIndex + 1).map { it }
 
     fun play(item: PlayItem, urls: List<String>) {
         AppLog.i(AppLog.Tag.PLAYBACK, "play() ${item.title}，传入 ${urls.size} 条地址")
+        pairMode = false
+        pairCandidates = emptyList()
         _videoRatio.value = null
         val base = urls.map { Http.playable(it) }
             .filter { it.startsWith("http") }.distinct()
@@ -483,28 +506,39 @@ class PlaybackService : Service() {
      * 用 MergingMediaSource 拼成一条带声带画的媒体源，避免「有 SurfaceView 但整屏黑」。
      */
     fun playPair(item: PlayItem, videoUrls: List<String>, audioUrls: List<String>) {
-        val v = videoUrls.firstOrNull { it.startsWith("http") }.orEmpty()
-        val a = audioUrls.firstOrNull { it.startsWith("http") }.orEmpty()
-        if (v.isBlank() || a.isBlank()) { play(item, audioUrls); return }
+        val v = videoUrls.map { Http.playable(it) }.filter { it.startsWith("http") }.distinct().take(4)
+        val a = audioUrls.map { Http.playable(it) }.filter { it.startsWith("http") }.distinct().take(3)
+        if (v.isEmpty() || a.isEmpty()) { play(item, audioUrls); return }
         playGeneration++
+        pairMode = true
+        pairCandidates = v.flatMap { vv -> a.map { aa -> vv to aa } }
+        pairIndex = 0
         _videoRatio.value = null
         current = item
-        candidates = audioUrls.filter { it.startsWith("http") }.distinct()
+        candidates = a
         candidateIndex = 0
         _state.value = _state.value.copy(item = item, durationMs = item.durationMs)
         _progress.value = item.startMs to item.durationMs
         loadCover(item.coverUrl)
+        startPairCandidate()
+        _errors.value = null
+        AppLog.i(AppLog.Tag.PLAYBACK,
+            "dash 分离流合并起播 ${item.title}，${pairCandidates.size} 组候选（403 自动换线路）")
+        notifyNow(); updateCompatState()
+    }
+
+    private fun startPairCandidate() {
+        val (v, a) = pairCandidates.getOrNull(pairIndex) ?: return
         val factory = ProgressiveMediaSource.Factory(mediaDataSource)
         val videoSource = factory.createMediaSource(MediaItem.Builder().setUri(v).build())
         val audioSource = factory.createMediaSource(MediaItem.Builder().setUri(a).build())
         player.setMediaSource(MergingMediaSource(videoSource, audioSource))
         player.setPlaybackParameters(PlaybackParameters(_state.value.speed))
         player.prepare()
-        if (item.startMs > 0) player.seekTo(item.startMs) else player.seekTo(0L)
+        if ((current?.startMs ?: 0L) > 0) player.seekTo(current!!.startMs) else player.seekTo(0L)
         player.play()
+        _videoRatio.value = null
         _errors.value = null
-        AppLog.i(AppLog.Tag.PLAYBACK, "dash 分离流合并起播 ${item.title}（video+audio，画面不黑屏）")
-        notifyNow(); updateCompatState()
     }
 
     private fun startCandidate() {

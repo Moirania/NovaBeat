@@ -61,6 +61,9 @@ class MusicRepository(
     /** fnval=0 无 durl 时取 dash 的 (video, audio) 分离流。 */
     suspend fun resolveBiliDashPair(id: String, cookie: String): Pair<String, String>? =
         bilibili.resolveDashPair(id, cookie)
+    /** 多档 playurl + 全 backup + upos 主站优先，供 403 降档与多候选轮换。 */
+    suspend fun biliStreamSet(id: String, cookie: String) =
+        bilibili.streamSet(id, cookie)
 
     private fun cleanTitle(title: String): String = title
         .substringBefore("(").substringBefore("（")

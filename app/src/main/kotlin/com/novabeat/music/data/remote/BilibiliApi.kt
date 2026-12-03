@@ -9,6 +9,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import moe.ouom.neriplayer.platform.bilibili.api.stream.prioritizeBiliStreamUrls
 import java.security.MessageDigest
 
 /**
@@ -30,6 +31,25 @@ class BilibiliApi {
             37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4,
             22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52
         )
+    }
+
+    /** 一条稿件的全部可用直链：视频轨、音频轨、合并流（durl）。各自按 upos 主站优先排序。 */
+    data class BiliStreams(
+        val video: List<String> = emptyList(),
+        val audio: List<String> = emptyList(),
+        val combined: List<String> = emptyList(),
+    ) {
+        fun playable(): List<String> = (combined + audio + video).distinct()
+        fun videoPair(): Pair<String, String>? {
+            val v = video.firstOrNull().orEmpty()
+            val a = audio.firstOrNull().orEmpty()
+            return if (v.isNotBlank() && a.isNotBlank()) v to a else null
+        }
+        /** 所有 (video, audio) 组合，供 403 时换下一组。 */
+        fun pairs(): List<Pair<String, String>> {
+            if (video.isEmpty() || audio.isEmpty()) return emptyList()
+            return video.take(6).flatMap { v -> audio.take(4).map { a -> v to a } }
+        }
     }
 
     /** 一个分 P：cid 决定取哪一段流。 */
@@ -218,105 +238,110 @@ class BilibiliApi {
     }
 
     /** 取流：id 形如 bili_BVxxx 或 bili_BVxxx|<cid>（分 P）。 */
-    suspend fun resolveUrls(id: String, cookie: String = ""): List<String> = withContext(Dispatchers.IO) {
-        ensureFingerprint()
-        val raw = id.removePrefix("bili_")
-        val bvid = raw.substringBefore('|')
-        val cidFixed = raw.substringAfter('|', "").toLongOrNull() ?: 0L
-        runCatching {
-            val cid = if (cidFixed > 0L) cidFixed else
-                Http.getJson("$API/x/web-interface/view?bvid=$bvid", headers(cookie))
-                    .optJSONObject("data")?.optLong("cid", 0L) ?: 0L
-            if (cid == 0L) return@withContext emptyList()
-            val root = Http.getJson("$API/x/player/playurl?bvid=$bvid&cid=$cid&fnval=16&fourk=1", headers(cookie))
-            val out = mutableListOf<String>()
-            val addUrl = { u: String ->
-                if (u.startsWith("//")) out += "https:$u"
-                else if (u.startsWith("http")) out += u
+    /** 把一个流对象里所有可能的 URL 字段收全（含 backup 数组与单串）。 */
+    private fun collectUrls(o: JSONObject): List<String> {
+        val out = mutableListOf<String>()
+        fun add(u: String) {
+            if (u.startsWith("//")) out += "https:$u"
+            else if (u.startsWith("http")) out += u
+        }
+        for (k in listOf("url", "baseUrl", "base_url", "backupUrl", "backup_url", "backupUrlList")) {
+            val v = o.opt(k) ?: continue
+            when (v) {
+                is JSONArray -> for (i in 0 until v.length()) add(v.optString(i))
+                is String -> add(v)
             }
-            root.optJSONObject("data")?.optJSONObject("dash")?.optJSONArray("audio")?.let { audio ->
-                for (i in 0 until audio.length()) {
-                    val a = audio.optJSONObject(i) ?: continue
-                    addUrl(a.optString("baseUrl")); addUrl(a.optString("backupUrl"))
-                    a.optJSONArray("backupUrl")?.let { bu ->
-                        for (j in 0 until bu.length()) addUrl(bu.optString(j))
-                    }
-                }
-            }
-            if (out.isEmpty()) root.optJSONObject("data")?.optJSONArray("durl")?.let { du ->
-                for (i in 0 until du.length()) addUrl(du.optJSONObject(i)?.optString("url").orEmpty())
-            }
-            out.distinct()
-        }.getOrDefault(emptyList())
+        }
+        return out
+    }
+
+    /** B站 playurl：优先 WBI 签名端点，失败回退旧端点。带 fnval/qn/fourk 档位。 */
+    private suspend fun playurl(bvid: String, cid: Long, cookie: String,
+                                fnval: Int, fourk: Int, qn: Int): JSONObject {
+        val wts = (System.currentTimeMillis() / 1000).toString()
+        val params = sortedMapOf(
+            "bvid" to bvid, "cid" to cid.toString(), "fnval" to fnval.toString(),
+            "fnver" to "0", "fourk" to fourk.toString(), "qn" to qn.toString(), "wts" to wts,
+        )
+        val sorted = params.entries.joinToString("&") { "${it.key}=${Http.encode(it.value)}" }
+        val key = getMixin()
+        val h = headers(cookie)
+        if (key.isNotBlank()) {
+            val signed = "$API/x/player/wbi/playurl?$sorted&w_rid=${md5(sorted + key)}"
+            val r = Http.getJson(signed, h)
+            if (r.optInt("code", -1) == 0 && r.optJSONObject("data") != null) return r
+        }
+        return Http.getJson("$API/x/player/playurl?$sorted", h)
     }
 
     /**
-     * 视频模式：fnval=0 取 durl 合并流（音视频同轨，Media3 直接出画面又有声音）。
-     * dash 的 video 轨是无声的，不适合单 MediaItem 直接播，所以不取它。
+     * 多档取流：4K/Hi-Res 稿件常只返回 mcdn / edge.mountaintoys 镜像域名，CDN 会 403。
+     * 依次试 (fnval16 fourk1 qn127) → (fnval16 fourk0 qn80) → (fnval0 qn64) → (fnval0 qn16)，
+     * 每档把 durl / dash.video / dash.audio 的 baseUrl 与全部 backup 收齐，
+     * 再按上游 prioritizeBiliStreamUrls 把 upos 主站排到镜像前面。
+     * 这样 403 时播放器还能自动切下一条候选，而不是「候选 1/1」直接放弃。
      */
-    /**
-     * 视频模式兜底：部分稿件 fnval=0 不给 durl（只有 dash 分离流）。
-     * 返回 (video, audio) 两条直链，由播放器用 MergingMediaSource 合并成带声画面。
-     * 优先挑编码/码率最高的一条 video 与第一条 audio，各自带 backup。
-     */
-    suspend fun resolveDashPair(id: String, cookie: String = ""): Pair<String, String>? = withContext(Dispatchers.IO) {
+    suspend fun streamSet(id: String, cookie: String = ""): BiliStreams = withContext(Dispatchers.IO) {
         ensureFingerprint()
         val raw = id.removePrefix("bili_")
         val bvid = raw.substringBefore('|')
         val cidFixed = raw.substringAfter('|', "").toLongOrNull() ?: 0L
-        runCatching {
-            val cid = if (cidFixed > 0L) cidFixed else
-                Http.getJson("$API/x/web-interface/view?bvid=$bvid", headers(cookie))
-                    .optJSONObject("data")?.optLong("cid", 0L) ?: 0L
-            if (cid == 0L) return@withContext null
-            val root = Http.getJson("$API/x/player/playurl?bvid=$bvid&cid=$cid&fnval=16&fourk=1", headers(cookie))
-            val dash = root.optJSONObject("data")?.optJSONObject("dash") ?: return@withContext null
-            fun urls(arr: JSONArray?): List<String> {
-                if (arr == null) return emptyList()
-                val out = mutableListOf<String>()
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val add = { u: String ->
-                        if (u.startsWith("//")) out += "https:$u"
-                        else if (u.startsWith("http")) out += u
+        val cid = if (cidFixed > 0L) cidFixed else runCatching {
+            Http.getJson("$API/x/web-interface/view?bvid=$bvid", headers(cookie))
+                .optJSONObject("data")?.optLong("cid", 0L) ?: 0L
+        }.getOrDefault(0L)
+        if (cid == 0L) return@withContext BiliStreams()
+
+        val video = mutableListOf<String>()
+        val audio = mutableListOf<String>()
+        val combined = mutableListOf<String>()
+        val tiers = listOf(intArrayOf(16, 1, 127), intArrayOf(16, 0, 80),
+            intArrayOf(0, 0, 64), intArrayOf(0, 0, 16))
+        for (t in tiers) {
+            runCatching {
+                val d = playurl(bvid, cid, cookie, t[0], t[1], t[2]).optJSONObject("data")
+                    ?: return@runCatching
+                d.optJSONArray("durl")?.let { du ->
+                    for (i in 0 until du.length()) {
+                        val o = du.optJSONObject(i) ?: continue
+                        combined += collectUrls(o)
                     }
-                    add(o.optString("baseUrl"))
-                    o.optJSONArray("backupUrl")?.let { b ->
-                        for (j in 0 until b.length()) add(b.optString(j))
-                    }
-                    add(o.optString("backupUrl"))
                 }
-                return out.distinct().filter { it.startsWith("http") }
+                d.optJSONObject("dash")?.let { dash ->
+                    dash.optJSONArray("video")?.let { va ->
+                        for (i in 0 until va.length()) {
+                            val o = va.optJSONObject(i) ?: continue
+                            video += collectUrls(o)
+                        }
+                    }
+                    dash.optJSONArray("audio")?.let { aa ->
+                        for (i in 0 until aa.length()) {
+                            val o = aa.optJSONObject(i) ?: continue
+                            audio += collectUrls(o)
+                        }
+                    }
+                }
             }
-            val video = urls(dash.optJSONArray("video")).firstOrNull().orEmpty()
-            val audio = urls(dash.optJSONArray("audio")).firstOrNull().orEmpty()
-            if (video.isBlank() || audio.isBlank()) null else video to audio
-        }.getOrNull()
+            // 已经凑够多条可播候选就停，避免为了降档多打四轮网络。
+            if (combined.size >= 2 || (video.size >= 2 && audio.size >= 2)) break
+        }
+        fun order(list: List<String>): List<String> {
+            val d = list.distinct().filter { it.startsWith("http") }
+            return if (d.isEmpty()) emptyList()
+            else prioritizeBiliStreamUrls(d.first(), d.drop(1)).distinct()
+        }
+        BiliStreams(order(video), order(audio), order(combined))
     }
 
-    suspend fun resolveVideoUrl(id: String, cookie: String = ""): List<String> = withContext(Dispatchers.IO) {
-        ensureFingerprint()
-        val raw = id.removePrefix("bili_")
-        val bvid = raw.substringBefore('|')
-        val cidFixed = raw.substringAfter('|', "").toLongOrNull() ?: 0L
-        runCatching {
-            val cid = if (cidFixed > 0L) cidFixed else
-                Http.getJson("$API/x/web-interface/view?bvid=$bvid", headers(cookie))
-                    .optJSONObject("data")?.optLong("cid", 0L) ?: 0L
-            if (cid == 0L) return@withContext emptyList()
-            val root = Http.getJson("$API/x/player/playurl?bvid=$bvid&cid=$cid&fnval=0&fourk=1", headers(cookie))
-            val out = mutableListOf<String>()
-            val add = { u: String -> if (u.startsWith("//")) out += "https:$u" else if (u.startsWith("http")) out += u }
-            root.optJSONObject("data")?.optJSONArray("durl")?.let { du ->
-                for (i in 0 until du.length()) {
-                    val d = du.optJSONObject(i) ?: continue
-                    add(d.optString("url"))
-                    d.optJSONArray("backup_url")?.let { b ->
-                        for (j in 0 until b.length()) add(b.optString(j))
-                    }
-                }
-            }
-            out.distinct()
-        }.getOrDefault(emptyList())
-    }
+    /** 纯音频模式：多档音频 + 合并流全部候选，交给播放器逐条轮换。 */
+    suspend fun resolveUrls(id: String, cookie: String = ""): List<String> =
+        streamSet(id, cookie).let { (it.audio + it.combined).distinct() }
+
+    /** fnval=0 无 durl 时：多档 dash 的 video+audio 配对。 */
+    suspend fun resolveDashPair(id: String, cookie: String = ""): Pair<String, String>? =
+        streamSet(id, cookie).videoPair()
+
+    /** 视频模式：fnval=0 合并流（音视频同轨）的全部候选，含降档 durl。 */
+    suspend fun resolveVideoUrl(id: String, cookie: String = ""): List<String> =
+        streamSet(id, cookie).combined
 }

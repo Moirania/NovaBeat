@@ -310,8 +310,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     /** 播放器上报的真实视频宽高比：横屏 16:9、竖屏 9:16 自动识别。 */
     private val _videoRatio = kotlinx.coroutines.flow.MutableStateFlow<Float?>(null)
     val videoRatio: kotlinx.coroutines.flow.StateFlow<Float?> = _videoRatio
-    /** fnval=0 没给 durl 时，dash 的 (video, audio) 分离流暂存到起播。 */
-    private var pendingDashPair: Pair<String, String>? = null
+    /** fnval=0 没给 durl 时，dash 的多组 (video, audio) 分离流暂存到起播。 */
+    private var pendingDashPairs: List<Pair<String, String>> = emptyList()
     var volume by mutableStateOf(1.0f); private set
     var backupPlatform by mutableStateOf("qq"); private set
 
@@ -366,7 +366,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 viewModelScope.launch { s.state.collect { st -> isPlaying = st.playing; durationMs = st.durationMs } }
                 viewModelScope.launch { s.progress.collect { _progress.value = it } }
                 viewModelScope.launch { s.errors.collect { e -> if (!e.isNullOrBlank()) { handlePlaybackError(e); s.clearError() } } }
-                pendingDash?.let { (itm, v, a) -> s.playPair(itm, listOf(v), a); pendingDash = null; pending = null }
+                pendingDash?.let { (itm, v, a) -> s.playPair(itm, v, a); pendingDash = null; pending = null }
                     ?: pending?.let { s.play(it.first, it.second); pending = null }
             }
         }
@@ -748,11 +748,11 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 服务还没绑定时也要能排队 dash 合并流。 */
-    private var pendingDash: Triple<PlayItem, String, List<String>>? = null
-    private fun playOrPendingPair(item: PlayItem, video: String, audio: List<String>) {
+    private var pendingDash: Triple<PlayItem, List<String>, List<String>>? = null
+    private fun playOrPendingPair(item: PlayItem, videos: List<String>, audios: List<String>) {
         val s = service
-        if (s != null) s.playPair(item, listOf(video), audio)
-        else { pendingDash = Triple(item, video, audio); pending = item to audio }
+        if (s != null) s.playPair(item, videos, audios)
+        else { pendingDash = Triple(item, videos, audios); pending = item to audios }
     }
 
     // ---- 导航 ----
@@ -1428,6 +1428,37 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         AppLog.w(AppLog.Tag.PLAYBACK, "${track.title}（${track.id}）播放失败，开始换源：$message")
         viewModelScope.launch {
             val st = settingsStore.settings.first()
+            // B站 CDN 403 时先降档重取官方流：4K/Hi-Res 稿件的 mcdn / edge 镜像常被拒，
+            // fnval=0 qn=64/16 的低码率 durl 或 upos 主站 backup 往往还能播。
+            // 旧版直接跳到「按曲名换源」，拿不到视频轨，于是换源无果 + 全屏黑。
+            if (track.source == MusicSource.BILIBILI &&
+                (message.contains("403") || message.contains("Source error", true))) {
+                val fresh = runCatching { music.biliStreamSet(track.id, st.biliCookie) }.getOrNull()
+                val item = PlayItem(track.id, track.title, track.artist,
+                    effectiveCover(track, st.hideCover), track.durationMs, false)
+                if (fresh != null) {
+                    val goodCombined = fresh.combined.filter { urlKey(it) !in failedUrls }
+                    if (goodCombined.isNotEmpty()) {
+                        AppLog.i(AppLog.Tag.PLAYBACK,
+                            "403 降档重取：${track.id} 合并流 ${goodCombined.size} 条候选")
+                        resolvedCache[track.id] = goodCombined
+                        playbackError = null
+                        snack = "已切换低码率/主站线路，正在恢复播放"
+                        playOrPending(item, goodCombined)
+                        return@launch
+                    }
+                    val pairs = fresh.pairs().filter { urlKey(it.first) !in failedUrls }
+                    if (pairs.isNotEmpty()) {
+                        AppLog.i(AppLog.Tag.PLAYBACK,
+                            "403 降档重取：${track.id} dash ${pairs.size} 组候选")
+                        playbackError = null
+                        snack = "已切换低码率/主站线路，正在恢复播放"
+                        playOrPendingPair(item, pairs.map { it.first }.distinct(),
+                            pairs.map { it.second }.distinct())
+                        return@launch
+                    }
+                }
+            }
             val urls = withTimeoutOrNull(7_000) {
                 runCatching { music.resolveByQuery(track.title, track.artist, st) }.getOrDefault(emptyList())
             }.orEmpty()
@@ -1477,7 +1508,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         // 用户主动点歌优先级最高：停掉后台直链预取，别让几十个探测请求堵住这一次起播。
         prefetchJob?.cancel()
-        pendingDashPair = null
+        pendingDashPairs = emptyList()
         viewModelScope.launch {
             // 用户主动点歌就允许再次换源，不再被上一轮的「只试一次」永久拦住。
             fallbackTried.remove(track.id)
@@ -1554,17 +1585,25 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 val a = async {
                     // 视频模式用合并流（fnval=0，有画面也有声音），纯音频模式用 dash.audio。
                     if (track.source == MusicSource.BILIBILI && s.biliVideoMode) {
-                        val durl = runCatching { music.resolveBiliVideoUrl(probe.id, s.biliCookie) }.getOrDefault(emptyList())
-                        if (durl.isNotEmpty()) durl
-                        else {
-                            // 新版稿件 fnval=0 经常只给 dash 分离流、没有 durl。
-                            // 旧版这时会退回纯音频直链，SurfaceView 收不到画面 = 整屏黑。
-                            val pair = runCatching { music.resolveBiliDashPair(probe.id, s.biliCookie) }.getOrNull()
-                            if (pair != null) {
-                                pendingDashPair = pair
-                                AppLog.i(AppLog.Tag.PLAYBACK, "durl 为空，改用 dash video+audio 合并流")
+                        // 一次拿全多档 playurl 的 durl / dash.video / dash.audio + 所有 backup，
+                        // 按 upos 主站优先排序。旧版只取第一条 URL，其余全是 mcdn/edge 镜像 → CDN 403。
+                        val st = runCatching { music.biliStreamSet(probe.id, s.biliCookie) }.getOrNull()
+                        when {
+                            st == null -> emptyList()
+                            st.combined.isNotEmpty() -> {
+                                AppLog.i(AppLog.Tag.PLAYBACK,
+                                    "视频合并流 ${st.combined.size} 条候选（upos 主站优先）")
+                                st.combined
                             }
-                            emptyList()
+                            st.videoPair() != null -> {
+                                // 返回非空音频，避免 select 被「按曲名换源 / 插件」的纯音频通道抢走，
+                                // 否则 SurfaceView 又收不到视频轨 → 整屏黑。
+                                pendingDashPairs = st.pairs()
+                                AppLog.i(AppLog.Tag.PLAYBACK,
+                                    "durl 为空，dash 分离流 ${pendingDashPairs.size} 组候选")
+                                st.audio.take(6)
+                            }
+                            else -> emptyList()
                         }
                     }
                     else
@@ -1614,11 +1653,12 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         if (track.source != MusicSource.BILIBILI || !settings.value.biliVideoMode) clearVideoSurface()
         val item = PlayItem(track.id, track.title, track.artist,
             effectiveCover(track, _settings.value.hideCover), track.durationMs, false)
-        val dash = pendingDashPair
-        pendingDashPair = null
-        if (dash != null) {
-            playOrPendingPair(item, dash.first, listOf(dash.second) + urls.filter { it != dash.second })
-            AppLog.i(AppLog.Tag.PLAYBACK, "起播视频合并流：${track.title}")
+        val pairs = pendingDashPairs
+        pendingDashPairs = emptyList()
+        if (pairs.isNotEmpty()) {
+            playOrPendingPair(item, pairs.map { it.first }.distinct(),
+                (pairs.map { it.second } + urls).distinct())
+            AppLog.i(AppLog.Tag.PLAYBACK, "起播视频合并流：${track.title}，${pairs.size} 组候选")
         } else playOrPending(item, urls)
         viewModelScope.launch {
             val s = settingsStore.settings.first()
