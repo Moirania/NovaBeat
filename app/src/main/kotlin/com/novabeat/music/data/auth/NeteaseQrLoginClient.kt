@@ -336,8 +336,8 @@ class NeteaseQrLoginClient(
     }
 
     private fun okhttp3.Response.readBodyText(): String {
-        // okhttp4 的 Response.body 在 Kotlin 里是 ResponseBody?，空体直接返回空串。
-        val stream = body?.byteStream() ?: return ""
+        // OkHttp 5 的 Response.body 为非空 ResponseBody。
+        val stream = body.byteStream()
         val encoding = header("Content-Encoding")?.lowercase(Locale.getDefault())
         val bytes = when (encoding) {
             "br" -> BrotliInputStream(stream).use { it.readBytesLimited(NETEASE_QR_MAX_RESPONSE_BYTES) }
