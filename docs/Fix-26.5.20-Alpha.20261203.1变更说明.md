@@ -129,3 +129,37 @@ TTML / Ruby / 罗马音 / 对齐 / 动画 / 逐字同步与封面相关逻辑本
 部分 B站 CDN 可能对 UA / Referer 之外的参数（时效签名、地区）另有校验。视频画面是否出现
 同样需要实机确认——日志里这一轮没有视频模式的记录。若仍有个别 403，导一份新日志即可看到
 预检留下的可用直链数与失败 host。
+
+## 八、视频画面：比例自适应与黑屏修复（同版本第三次重构建）
+
+用户口径：横屏视频本来就是 16:9，不需要让用户手动选 4:3 / 1:1 之类；真正要适配的是
+**B站的竖屏（9:16）稿件**，也就是「刷视频那种」。上一版 `SurfaceView` 直接 `fillMaxSize()`
+铺满整个播放页，竖屏稿件被压扁或整屏黑。
+
+### 1. 黑屏的真因（不只是比例）
+旧视频模式只请求 `fnval=0` 的 `durl` 合并流。B站新版稿件经常 **durl 为空、只给 dash 分离流**，
+解析返回空列表后代码回退到 `resolveByQuery` / 纯音频 `dash.audio` —— 播放有声音，但
+`SurfaceView` 收不到任何视频轨，于是整屏黑。比例怎么调都救不了。
+
+现在 `fnval=0` 拿不到 durl 时，改请求 `fnval=16` 的 `dash.video` + `dash.audio`，用
+`MergingMediaSource(ProgressiveMediaSource.Factory(...))` 拼成一条带声带画的媒体源
+（`PlaybackService.playPair`）。两条流共用上一轮移植的 NeriPlayer B站请求头 / Cookie /
+Range 链路。合并流失败时退化为纯音频，并在日志标注，不再停在黑屏。
+
+### 2. 比例自适应（只有两档，不堆选项）
+- **自适应（默认）**：`Player.Listener.onVideoSizeChanged` 上报 `VideoSize`，按
+  `width / height * pixelWidthHeightRatio` 算真实比例，`unappliedRotationDegrees` 为 90/270
+  时交换宽高。横屏稿件得到约 1.778，竖屏稿件得到约 0.5625。播放页用 `BoxWithConstraints`
+  在可用区域内取最大内接矩形居中：**横屏按 16:9 上下留边，竖屏按 9:16 竖向铺开**，不拉伸。
+  日志会写 `视频尺寸 WxH par=… rot=… → 比例 …`，方便核对识别是否正确。
+- **铺满裁剪**：容器填满播放页，播放器 `VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING`，
+  像刷短视频那样无黑边、裁掉四周。
+
+去掉了 16:9 / 4:3 / 1:1 三个手动档位——按用户口径，横屏默认 16:9 不需要选，
+竖屏靠自动识别，留两档就够。
+
+### 3. 边界
+`fnval=16` 返回的 `.m4s` 是 fMP4 分片，Media3 用 `FragmentedMp4Extractor` 按 progressive 读；
+编译与包内容已验证，但**各稿件实际能否解码出画面仍需真机确认**。若个别视频仍黑，
+导一份日志看有没有 `视频尺寸` 那行：没有 = 还是没拿到视频轨（接口/版权限制），
+有但比例不对 = `onVideoSizeChanged` 上报值需要再校准。
