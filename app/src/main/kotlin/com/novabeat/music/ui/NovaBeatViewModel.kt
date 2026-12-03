@@ -453,17 +453,22 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         val raw = lxHost.request(data.toString(), timeoutMs = 12_000) ?: return emptyList()
         return runCatching {
             val t = raw.trim()
-            when {
-                t.startsWith(""") -> JSONObject("{"v":$t}").optString("v").takeIf { it.startsWith("http") }?.let { listOf(it) }
+            val quote = '"'.toString()
+            val out: List<String> = when {
+                t.startsWith(quote) -> {
+                    val v = JSONObject("{" + quote + "v" + quote + ":" + t + "}").optString("v")
+                    if (v.startsWith("http")) listOf(v) else emptyList()
+                }
                 t.startsWith("{") -> {
                     val j = JSONObject(t)
                     val u = j.optString("url").ifBlank { j.optString("musicUrl") }
                         .ifBlank { j.optString("data") }
                     if (u.startsWith("http")) listOf(u) else emptyList()
                 }
-                t.startsWith("http") -> listOf(t.removeSuffix("""))
+                t.startsWith("http") -> listOf(t.removeSuffix(quote))
                 else -> emptyList()
             }
+            out
         }.getOrDefault(emptyList()).filter { it.startsWith("http") }
     }
 
