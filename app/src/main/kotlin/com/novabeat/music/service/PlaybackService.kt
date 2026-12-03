@@ -35,6 +35,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.novabeat.music.MainActivity
 import com.novabeat.music.R
+import com.novabeat.music.core.log.AppLog
 import com.novabeat.music.core.model.RepeatMode
 import com.novabeat.music.data.remote.Http
 import kotlinx.coroutines.CoroutineScope
@@ -158,8 +159,16 @@ class PlaybackService : Service() {
                 }
             }
             override fun onPlayerError(error: PlaybackException) {
+                val host = runCatching {
+                    java.net.URI(candidates.getOrNull(candidateIndex).orEmpty()).host
+                }.getOrNull().orEmpty()
+                // 原始错误码、底层 cause 与候选域名写进全局日志，
+                // 不再只留一句「音频地址不可用」让人猜。
+                AppLog.e(AppLog.Tag.PLAYBACK,
+                    "Media3 错误 code=${error.errorCode} host=$host cause=${error.cause?.toString()?.take(200)} msg=${error.message?.take(200)} 候选 ${candidateIndex + 1}/${candidates.size}")
                 if (candidateIndex + 1 < candidates.size) {
                     candidateIndex++
+                    AppLog.w(AppLog.Tag.PLAYBACK, "切换下一条候选 ${candidateIndex + 1}/${candidates.size}")
                     startCandidate()
                 } else {
                     _errors.value = friendly(error)
@@ -321,6 +330,7 @@ class PlaybackService : Service() {
         candidates.take(candidateIndex + 1).map { it }
 
     fun play(item: PlayItem, urls: List<String>) {
+        AppLog.i(AppLog.Tag.PLAYBACK, "play() ${item.title}，传入 ${urls.size} 条地址")
         candidates = urls.flatMap { raw ->
             val u = Http.playable(raw)
             // https 优先：明文直链在 Android 9+ 常被拦截，先试 https 能省一次超时等待。

@@ -255,7 +255,14 @@ class MfPluginHost private constructor(private val app: Application) {
         }
         catch (e: Exception) {
             lastError = e.message?.take(200)
-            AppLog.e("MF", "$pluginId.$method 异常：${lastError}")
+            val m = lastError.orEmpty()
+            // 超时取消与「插件未实现」是预期情况，降为 D 级，避免 E 级刷屏。
+            if (m.contains("cancelled", true) || m.contains("未实现", false) ||
+                m.contains("Timed out", true)) {
+                AppLog.d("MF", "$pluginId.$method 结束：$m")
+            } else {
+                AppLog.e("MF", "$pluginId.$method 异常：$m")
+            }
             null
         }
         finally { s.pending.remove(callId) }

@@ -85,6 +85,7 @@ import com.novabeat.music.core.model.LyricAlign
 import com.novabeat.music.core.model.LyricAnimation
 import com.novabeat.music.data.settings.LyricLayout
 import com.novabeat.music.data.settings.UserSettings
+import com.novabeat.music.core.log.AppLog
 import com.novabeat.music.ui.MfTestState
 import com.novabeat.music.ui.NovaBeatViewModel
 import com.novabeat.music.ui.components.TrackRow
@@ -467,7 +468,7 @@ fun SettingsSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { vm.testMfConnections() }) { Text("连接测试", maxLines = 1) }
                     TextButton(onClick = {
-                        logExportLauncher.launch("NovaBeat-Fix-26.5.20-Alpha.20261203.0-debug.log")
+                        logExportLauncher.launch(AppLog.exportName())
                     }) { Text("导出 .log", maxLines = 1) }
                     TextButton(onClick = { vm.clearDebugLog() }) { Text("清空", maxLines = 1) }
                 }

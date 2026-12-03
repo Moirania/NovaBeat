@@ -7,6 +7,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import org.json.JSONArray
 import org.json.JSONObject
@@ -24,6 +25,26 @@ class MfPluginApi(private val host: MfPluginHost, private val store: MfPluginSto
 
     /** trackId -> 插件返回的原始 musicItem JSON。仅本次启动有效。 */
     private val items = ConcurrentHashMap<String, Pair<String, String>>() // pluginId, json
+
+    /** 连续失败计数；达到阈值后本次启动内暂时跳过，避免每次搜索都白等超时。 */
+    private val failStreak = ConcurrentHashMap<String, Int>()
+    private val circuitOpen = ConcurrentHashMap.newKeySet<String>()
+    private val FAIL_LIMIT = 2
+
+    private fun noteOk(id: String) { failStreak.remove(id) }
+    private fun noteFail(id: String, name: String) {
+        val n = (failStreak[id] ?: 0) + 1
+        failStreak[id] = n
+        if (n >= FAIL_LIMIT && circuitOpen.add(id)) {
+            AppLog.w("MF.SEARCH", "$name 连续 $n 次无结果或超时，本次启动暂不参与搜索（重启后恢复）")
+        }
+    }
+
+    /** 设置里可手动复位熔断。 */
+    fun resetCircuit() {
+        circuitOpen.clear(); failStreak.clear()
+        AppLog.i("MF.SEARCH", "插件熔断已复位")
+    }
 
     private fun script(pluginId: String): String = store.script(pluginId).orEmpty()
 
@@ -77,20 +98,52 @@ class MfPluginApi(private val host: MfPluginHost, private val store: MfPluginSto
 
     suspend fun search(keyword: String, page: Int = 1, type: String = "music"): List<Track> =
         withContext(Dispatchers.IO) {
-            coroutineScope {
-                // 不再按导入时记录的 methods 预过滤：装载失败/导出形态不同会让 methods 为空，
-                // 那时整个插件会被静默跳过，表现就是「导入成功但一首都搜不到」。
-                // 改成逐个尝试，失败写日志，结果面板与连接测试都能看到。
-                store.enabled().map { p ->
+            val all = store.enabled()
+            // 装载稳定后按 methods 过滤：suno、歌词千寻、歌词网之类不实现 search 的
+            // 不再被无谓调用（旧日志里它们每次都白跑，还各占一次 13s 超时）。
+            // 若所有插件 methods 都为空（旧记录 / 装载异常），则不过滤，保持兜底能力。
+            val declared = all.filter { "search" in it.methods }
+            val usable = (declared.ifEmpty { all }).filter { it.id !in circuitOpen }
+            val skippedAll = all.size - usable.size
+            val t0 = System.currentTimeMillis()
+            AppLog.i("MF.SEARCH", "search「$keyword」启用 ${all.size} 个插件，实际调用 ${usable.size} 个，跳过 $skippedAll 个")
+            if (usable.isEmpty()) return@withContext emptyList()
+
+            val jobs = coroutineScope {
+                usable.map { p ->
                     async {
-                        val raw = host.call(p.id, script(p.id), "search",
-                            JSONArray().put(keyword).put(page).put(type).toString(), timeoutMs = 14_000)
+                        val t1 = System.currentTimeMillis()
+                        val args = JSONArray().put(keyword).put(page).put(type).toString()
+                        // 单插件 6s 上限：网络不可达的 Youtube / Audiomack / 音悦台
+                        // 不再把整批搜索拖到 13~14 秒。
+                        val raw = try {
+                            withTimeoutOrNull(6_000) {
+                                host.call(p.id, script(p.id), "search", args, timeoutMs = 6_000)
+                            }
+                        } catch (e: Exception) { null }
+                        val ms = System.currentTimeMillis() - t1
                         val out = parseSearch(raw, p.id)
-                        AppLog.i("MF.SEARCH", "${p.name} 搜「$keyword」→ ${out.size} 条（raw=${raw?.length ?: 0}）")
+                        // raw 内容摘要写进日志：24 字符到底是 [] 还是风控页，一眼能看出。
+                        val preview = raw?.trim()?.take(120)?.replace('\n', ' ') ?: "null"
+                        AppLog.i("MF.SEARCH",
+                            "${p.name}「$keyword」→ ${out.size} 条，${ms}ms，raw=${raw?.length ?: 0}「$preview」")
+                        if (out.isEmpty()) noteFail(p.id, p.name) else noteOk(p.id)
                         out
                     }
-                }.awaitAll().flatten().distinctBy { it.id }
+                }
             }
+
+            // 整批 8s 早停：只收已经完成的结果，不等最慢的那个。
+            val collected = mutableListOf<Track>()
+            withTimeoutOrNull(8_000) {
+                jobs.awaitAll().forEach { collected.addAll(it) }
+            }
+            jobs.forEach { d ->
+                if (d.isCompleted) runCatching { d.getCompleted() }.getOrNull()?.let { collected.addAll(it) }
+            }
+            val distinct = collected.distinctBy { it.id }
+            AppLog.i("MF.SEARCH", "search「$keyword」汇总 ${distinct.size} 条，耗时 ${System.currentTimeMillis() - t0}ms")
+            distinct
         }
 
     /** 给搜索结果补真实直链；返回带 url 的新 Track，拿不到返回原样（由调用方过滤）。 */

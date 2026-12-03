@@ -65,7 +65,9 @@ fun HomeScreen(vm: NovaBeatViewModel, onSettings: () -> Unit) {
     // 自动推荐：由最近播放的歌手/曲名派生关键词，再去真实音源检索，
     // 不再把「最近播放」原样换个标题摆上来。进入首页时刷新一次。
     val recommend = vm.recommendations
-    LaunchedEffect(vm.recent.size) { vm.refreshRecommendations() }
+    // recent.size 每播一首歌都会变，旧写法会反复全量检索 12 个插件。
+    // 冷启动推荐在 ViewModel 初始化时已跑一次，这里只在列表为空时补一次。
+    LaunchedEffect(Unit) { if (vm.recommendations.isEmpty()) vm.refreshRecommendations() }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -141,7 +143,7 @@ fun HomeScreen(vm: NovaBeatViewModel, onSettings: () -> Unit) {
                 }
             }
         }
-        item { SectionHeader("为你推荐", "换一批") { vm.refreshRecommendations(force = true) } }
+        item { SectionHeader("为你推荐", "换一批") { vm.refreshRecommendations(force = true, user = true) } }
         item {
             Text(
                 when {

@@ -7,6 +7,7 @@ import android.provider.DocumentsContract
 import android.os.Build
 import android.provider.MediaStore
 import com.novabeat.music.core.model.CustomSource
+import com.novabeat.music.core.log.AppLog
 import com.novabeat.music.core.model.MusicSource
 import com.novabeat.music.core.model.Track
 import com.novabeat.music.data.remote.BackupMusicApi
@@ -123,8 +124,11 @@ class MusicRepository(
             track.lyric.isNotBlank() -> track.lyric
             track.source == MusicSource.NETEASE -> netease.lyric(track.id.removePrefix("netease_"), s.neteaseCookie)
             else -> runCatching {
-                netease.search("${cleanTitle(track.title)} ${track.artist}".trim(), s.neteaseCookie)
-                    .firstOrNull()?.let { netease.lyric(it.id.removePrefix("netease_"), s.neteaseCookie) }.orEmpty()
+                val hit = netease.search("${cleanTitle(track.title)} ${track.artist}".trim(), s.neteaseCookie)
+                    .firstOrNull()
+                if (hit == null) { AppLog.d("Lyric", "按曲名未匹配到歌词：${track.title}"); return@runCatching "" }
+                AppLog.i("Lyric", "按曲名匹配「${track.title}」→「${hit.title}」(${hit.artist})")
+                netease.lyric(hit.id.removePrefix("netease_"), s.neteaseCookie)
             }.getOrDefault("")
         }
     }

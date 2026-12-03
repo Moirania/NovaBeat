@@ -168,6 +168,17 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         AppLog.i("MF", "已保存 ${o.length()} 个插件用户变量")
         snack = "已保存 ${o.length()} 个用户变量；重新搜索即可生效"
     }
+    /**
+     * 歌词代次：切歌或手动导入歌词时自增。
+     * 后台歌词是 suspend 网络请求，旧歌的请求可能在新歌起播后才返回，
+     * 只用 currentTrack?.id 在「发起前」校验挡不住这种晚到覆盖，
+     * 结果就是「切歌后歌词与歌曲货不对板」。赋值前必须再比一次代次。
+     */
+    private var lyricGeneration = 0
+
+    /** 自动推荐节流：recent 变化、插件开关、导入完成都会触发，60s 内只跑一次。 */
+    private var lastRecAt = 0L
+    private var lastRecWord = ""
     /** 冷启动自动推荐：进入首页就有一批带直链、点开即播的曲目，不需要手动搜索。 */
     var recommendations by mutableStateOf<List<Track>>(emptyList()); private set
     var recommendLoading by mutableStateOf(false); private set
@@ -262,11 +273,21 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
      * 优先级：本机可播（下载/本地/收藏）→ 已装插件的默认发现词自动检索并预先取流。
      * 展示出来的每一首 url 都非空，点一下直接走 direct 分支出声，不出现「搜得到听不了」。
      */
-    fun refreshRecommendations(force: Boolean = false) {
+    fun refreshRecommendations(force: Boolean = false, user: Boolean = false) {
+        val now = System.currentTimeMillis()
+        // 「换一批」是用户主动操作，跳过冷却；其余触发（recent 变化、插件开关、
+        // 导入完成）60s 内且同一发现词只跑一次，避免 12 个插件被反复全量检索。
+        if (!user && now - lastRecAt < 60_000 && lastRecWord == MfPluginApi.DISCOVER_WORDS[recWordIndex % MfPluginApi.DISCOVER_WORDS.size]) {
+            AppLog.d("SEARCH", "自动推荐冷却中，跳过本次刷新")
+            return
+        }
+        lastRecAt = now
+        lastRecWord = MfPluginApi.DISCOVER_WORDS[recWordIndex % MfPluginApi.DISCOVER_WORDS.size]
+        if (user) recWordIndex++
         recJob?.cancel()
+        AppLog.i("SEARCH", "刷新自动推荐：词=$lastRecWord user=$user")
         recJob = viewModelScope.launch {
             recommendLoading = true
-            if (force) recWordIndex++
             try {
                 val heard = recent.map { it.id }.toHashSet()
                 val own = (downloadedTracks + localTracks + favorites + recent)
@@ -436,7 +457,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         mfImport = SourceImportState.done(installed > 0,
             "已安装 $installed 个插件$tail。详情可导出调试日志查看")
         AppLog.i("MF.IMPORT", "导入结束：成功 $installed / ${entries.size}")
-        refreshRecommendations(force = true)
+        refreshRecommendations()
     }
 
     /** 连接测试：把「索引 → 脚本 → 运行时 → search → getMediaSource」逐段跑一遍。 */
@@ -525,12 +546,12 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleMfPlugin(id: String, enabled: Boolean) = viewModelScope.launch {
         withContext(Dispatchers.IO) { mfStore.setEnabled(id, enabled) }
         mfPlugins = withContext(Dispatchers.IO) { mfStore.all() }
-        refreshRecommendations(force = true)
+        refreshRecommendations()
     }
     fun removeMfPlugin(id: String) = viewModelScope.launch {
         withContext(Dispatchers.IO) { mfStore.remove(id) }
         mfPlugins = withContext(Dispatchers.IO) { mfStore.all() }
-        refreshRecommendations(force = true)
+        refreshRecommendations()
     }
 
     private suspend fun refreshLibrary() {
@@ -554,9 +575,12 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- 导航 ----
-    fun select(d: Destination) { destination = d; detailPodcast = null }
-    fun openMusicPlayer() { showMusicPlayer = true }
-    fun closeMusicPlayer() { showMusicPlayer = false }
+    fun select(d: Destination) {
+        destination = d; detailPodcast = null
+        AppLog.event("切换页面", d.name)
+    }
+    fun openMusicPlayer() { showMusicPlayer = true; AppLog.event("展开音乐播放页") }
+    fun closeMusicPlayer() { showMusicPlayer = false; AppLog.event("收起音乐播放页") }
     fun openPodcastPlayer() { showPodcastPlayer = true }
     fun closePodcastPlayer() { showPodcastPlayer = false }
     fun openSearch() { showSearch = true }
@@ -638,8 +662,9 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         snack = "已从媒体库移除该文件夹"
     }
     fun saveLyricOverride(trackId: String, text: String) = viewModelScope.launch {
+        lyricGeneration++
         library.saveLyricOverride(trackId, text)
-        lyrics = text
+        if (currentTrack?.id == trackId) lyrics = text
         snack = if (text.isBlank()) "已恢复在线歌词" else "已保存手动标注歌词"
     }
 
@@ -649,8 +674,9 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         // 导入即清洗：显示、复制全部、保存文件、手动标注编辑器读到的都是同一份干净文本。
         val cleaned = com.novabeat.music.data.lyrics.LyricSanitizer.clean(text)
         val doc = LyricParser.parse(cleaned)
+        lyricGeneration++
         library.saveLyricOverride(trackId, cleaned)
-        lyrics = cleaned
+        if (currentTrack?.id == trackId) lyrics = cleaned
         val removed = text.length - cleaned.length
         snack = if (removed > 0)
             "已导入 ${if (name.isNotBlank()) name else doc.format.name} 歌词，共 ${doc.lines.size} 行；已过滤 $removed 字多余音译"
@@ -932,6 +958,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         query = k
         viewModelScope.launch {
             searching = true
+            val t0 = System.currentTimeMillis()
+            AppLog.i(AppLog.Tag.SEARCH, "开始搜索「$k」音源=${selectedSource?.name ?: "全部"}")
             try {
                 library.addSearch(k); searchHistory = library.searchHistory()
                 val s = settingsStore.settings.first()
@@ -966,7 +994,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 searchResults = results
-                AppLog.i("SEARCH", "「$k」source=${selectedSource?.name ?: "全部"} → ${results.size} 条；已装插件 ${mfPlugins.size} 个")
+                AppLog.i(AppLog.Tag.SEARCH,
+                    "「$k」source=${selectedSource?.name ?: "全部"} → ${results.size} 条，耗时 ${System.currentTimeMillis() - t0}ms；已装插件 ${mfPlugins.size} 个")
                 if (results.isEmpty()) snack = when (selectedSource) {
                     MusicSource.MUSICFREE -> if (mfPlugins.isEmpty())
                         "还没有装好插件：去设置里导入订阅，再跑一次「连接测试」"
@@ -1044,7 +1073,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         service?.failedCandidates()?.let { list -> failedUrls.addAll(list.map { urlKey(it) }) }
         playbackError = message
         snack = "播放失败，正在尝试自动换源…"
-        AppLog.w("PLAYBACK", "${track.id} 播放失败，开始换源：$message")
+        AppLog.w(AppLog.Tag.PLAYBACK, "${track.title}（${track.id}）播放失败，开始换源：$message")
         viewModelScope.launch {
             val st = settingsStore.settings.first()
             val urls = withTimeoutOrNull(7_000) {
@@ -1203,7 +1232,11 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         showMusicPlayer = true
         // 起播链路只做内存赋值 + 一次服务调用，没有 suspend 网络请求。
         currentTrack = track.copy(url = urls.first())
+        AppLog.i(AppLog.Tag.PLAYBACK,
+            "起播 ${track.title} / ${track.source.label}，${urls.size} 条候选")
+        val gen = ++lyricGeneration
         lyrics = ""
+        AppLog.d(AppLog.Tag.PLAYBACK, "歌词代次 → $gen（${track.title}）")
         playOrPending(
             PlayItem(track.id, track.title, track.artist,
                 effectiveCover(track, _settings.value.hideCover), track.durationMs, false),
@@ -1221,16 +1254,32 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 library.addRecent(withCover); recent = library.recent()
             }
             val manual = runCatching { library.lyricOverride(track.id) }.getOrDefault("")
-            if (currentTrack?.id == track.id) {
-                lyrics = if (manual.isNotBlank()) manual
-                else runCatching { music.lyric(track, s) }.getOrDefault("")
+            if (gen != lyricGeneration || currentTrack?.id != track.id) {
+                AppLog.d(AppLog.Tag.PLAYBACK,
+                    "丢弃过期歌词：${track.title} gen=$gen 当前=$lyricGeneration")
+                return@launch
             }
+            val text = if (manual.isNotBlank()) manual
+            else withTimeoutOrNull(8_000) {
+                runCatching { music.lyric(track, s) }.getOrDefault("")
+            }.orEmpty()
+            // 关键：网络请求期间用户可能已经切歌，返回后必须再比一次代次。
+            if (gen != lyricGeneration || currentTrack?.id != track.id) {
+                AppLog.d(AppLog.Tag.PLAYBACK,
+                    "丢弃晚到歌词：${track.title} gen=$gen 当前=$lyricGeneration")
+                return@launch
+            }
+            lyrics = text
+            AppLog.i(AppLog.Tag.PLAYBACK,
+                "歌词就位 ${track.title} 来源=${if (manual.isNotBlank()) "手动标注" else "在线"} 字数=${text.length}")
         }
     }
 
     fun playEpisode(episode: Episode, list: List<Episode> = episodes) {
         val url = if (episode.audioUrl.isBlank()) "" else Http.playable(episode.audioUrl)
         if (url.isBlank()) { snack = "这个单集没有音频地址，检查订阅源是否有效"; return }
+        lyricGeneration++
+        lyrics = ""
         viewModelScope.launch {
             episodeQueue = list.ifEmpty { listOf(episode) }
             episodeIndex = episodeQueue.indexOfFirst { it.id == episode.id }.coerceAtLeast(0)
@@ -1295,17 +1344,27 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun seekTo(ms: Long) { service?.seekTo(ms) }
     fun skipBy(delta: Long) { service?.skipBy(delta) }
-    fun changeSpeed(v: Float) { speed = v; service?.setSpeed(v); viewModelScope.launch { settingsStore.setSpeed(v) } }
+    fun changeSpeed(v: Float) {
+        speed = v; service?.setSpeed(v)
+        AppLog.i(AppLog.Tag.SETTINGS, "倍速 → ${v}x")
+        viewModelScope.launch { settingsStore.setSpeed(v) }
+    }
     fun changeRepeat(v: RepeatMode) {
         repeat = v; repeatUserOverride = true; service?.setRepeat(v)
+        AppLog.i(AppLog.Tag.SETTINGS, "循环模式 → $v")
     }
-    fun toggleShuffle() { shuffle = !shuffle; service?.setShuffle(shuffle) }
+    fun toggleShuffle() {
+        shuffle = !shuffle; service?.setShuffle(shuffle)
+        AppLog.i(AppLog.Tag.SETTINGS, "随机播放 → $shuffle")
+    }
     fun setSleep(minutes: Int) { sleepMinutes = minutes; service?.setSleep(minutes); viewModelScope.launch { settingsStore.setSleep(minutes) } }
 
     // ---- 收藏 / 歌单 ----
     fun toggleFavorite(track: Track) = viewModelScope.launch {
-        if (favorites.any { it.id == track.id }) library.removeFavorite(track.id) else library.addFavorite(track)
+        val had = favorites.any { it.id == track.id }
+        if (had) library.removeFavorite(track.id) else library.addFavorite(track)
         favorites = library.favorites()
+        AppLog.i(AppLog.Tag.LIBRARY, "${if (had) "取消收藏" else "收藏"} ${track.title}")
     }
     fun createPlaylist(name: String) = viewModelScope.launch {
         library.savePlaylist(Playlist("pl_${System.currentTimeMillis()}", name.trim().ifBlank { "新歌单" }, trackIds = emptyList()))
@@ -1330,6 +1389,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 歌曲下载：解析真实直链后写入公共「音乐/NovaBeat」，其他播放器与文件管理器可见。 */
     fun downloadTrack(track: Track) = viewModelScope.launch {
+        AppLog.i(AppLog.Tag.DOWNLOAD, "开始下载 ${track.title}（${track.source.label}）")
         if (downloadedTracks.any { it.id == track.id }) { snack = "这首已经下载过了，去音乐库「下载内容」里找"; return@launch }
         downloadProgress = 0f
         val s = settingsStore.settings.first()
