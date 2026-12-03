@@ -176,6 +176,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                             0 -> {
                                 val header = cookieHeader(r.cookies)
                                 settingsStore.setBiliCookie(header)
+                                service?.updateBiliCookie(header)
                                 withContext(Dispatchers.Main) {
                                     qrDone = true
                                     qrStatus = "B站登录成功，Cookie 已保存到本机"
@@ -303,6 +304,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     var recommendLoading by mutableStateOf(false); private set
     private var recWordIndex = 0
     private var recJob: kotlinx.coroutines.Job? = null
+    /** 搜索结果后台预取直链的 Job；用户点歌时立即取消，把网络让给起播。 */
+    private var prefetchJob: kotlinx.coroutines.Job? = null
     var volume by mutableStateOf(1.0f); private set
     var backupPlatform by mutableStateOf("qq"); private set
 
@@ -350,6 +353,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 s.onPrev = { prev() }
                 s.onEnded = { onEnded() }
                 s.setSpeed(speed); s.setRepeat(repeat); s.setShuffle(shuffle)
+                // 登录态必须在绑定后也推一次，否则冷启动到扫码前那段拉流拿不到 Cookie。
+                s.updateBiliCookie(_settings.value.biliCookie)
                 viewModelScope.launch { s.state.collect { st -> isPlaying = st.playing; durationMs = st.durationMs } }
                 viewModelScope.launch { s.progress.collect { _progress.value = it } }
                 viewModelScope.launch { s.errors.collect { e -> if (!e.isNullOrBlank()) { handlePlaybackError(e); s.clearError() } } }
@@ -365,6 +370,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 _settings.value = it
                 speed = it.speed
                 backupPlatform = it.backupPlatform
+                service?.updateBiliCookie(it.biliCookie)
             }
         }
         viewModelScope.launch {
@@ -380,7 +386,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             loadMfUserVars()
             // 旧版导入的插件记录可能 methods 为空（当时导出探测不全），启动时重新装载补全，
             // 否则这些插件会被当成「没装好」，表现就是导入成功却搜不到歌。
-            refreshMfPlugins()
+            // 错峰到首帧之后：12 个脚本装载 + 预热会打出大量请求，别和用户点歌抢网络。
+            viewModelScope.launch { kotlinx.coroutines.delay(2_500); refreshMfPlugins() }
             // 首次打开提示导入音源；已接受过声明则直接生成推荐。
             showMfAgreement = !mfStore.agreementAccepted()
             refreshRecommendations()
@@ -414,6 +421,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         recJob = viewModelScope.launch {
             recommendLoading = true
             try {
+                // 冷启动让首帧先渲染：推荐预取不与 UI 抢主线程，也不与点歌抢网络。
+                if (!user) kotlinx.coroutines.delay(1_200)
                 val heard = recent.map { it.id }.toHashSet()
                 val own = (downloadedTracks + localTracks + favorites + recent)
                     .filter { playableDirect(it) }
@@ -451,8 +460,10 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                     }.orEmpty()
                 }
                 // 预取上限随推荐条数放大，但并发限 6，避免一次打出上百个请求被限流。
-                val budget = minOf(want * 2, 90)
-                val sem = Semaphore(6)
+                // 上限从 90 收到 40，并发从 6 降到 3：上一版 30 首推荐会在启动 8 秒内
+                // 打出上百个请求，用户点歌时全部排队，这正是「播放延迟高」的体感来源。
+                val budget = minOf(want, 40)
+                val sem = Semaphore(3)
                 val auto = coroutineScope {
                     found.take(budget).map { t ->
                         async {
@@ -1301,8 +1312,10 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                     // 点歌时 playTrack 命中 direct / resolvedCache，零网络等待直接出声。
                     // 并发限 4，避免一次搜索打出几十个请求被平台限流。
                     val need = results.filter { !playableDirect(it) }.take(12)
-                    if (need.isNotEmpty()) viewModelScope.launch {
-                        val sem = Semaphore(4)
+                    if (need.isNotEmpty()) {
+                    prefetchJob?.cancel()
+                    prefetchJob = viewModelScope.launch {
+                        val sem = Semaphore(3)
                         val pre = coroutineScope {
                             need.map { t -> async {
                                 sem.withPermit {
@@ -1330,6 +1343,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         AppLog.i(AppLog.Tag.SEARCH,
                             "预取直链 ${pre.count { it.second.isNotBlank() }}/${pre.size} 条：列表内点歌可直接起播")
+                    }
                     }
                 }
             } finally { searching = false }
@@ -1438,6 +1452,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         fromRecommend: Boolean = false,
         preserveRepeat: Boolean = false,
     ) {
+        // 用户主动点歌优先级最高：停掉后台直链预取，别让几十个探测请求堵住这一次起播。
+        prefetchJob?.cancel()
         viewModelScope.launch {
             // 用户主动点歌就允许再次换源，不再被上一轮的「只试一次」永久拦住。
             fallbackTried.remove(track.id)

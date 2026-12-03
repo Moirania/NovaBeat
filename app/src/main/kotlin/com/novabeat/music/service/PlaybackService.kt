@@ -26,10 +26,19 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import moe.ouom.neriplayer.core.player.engine.datasource.BILI_AKAMAI_HOST
+import moe.ouom.neriplayer.core.player.engine.datasource.BiliStreamHeaders
+import moe.ouom.neriplayer.platform.bilibili.api.stream.BiliStreamCredentialInterceptor
+import moe.ouom.neriplayer.platform.bilibili.api.stream.isBiliStreamUrl
+import moe.ouom.neriplayer.platform.bilibili.api.stream.prioritizeBiliStreamUrls
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -38,6 +47,9 @@ import com.novabeat.music.R
 import com.novabeat.music.core.log.AppLog
 import com.novabeat.music.core.model.RepeatMode
 import com.novabeat.music.data.remote.Http
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -76,6 +88,7 @@ data class PlayerState(
  * 因此会出现在系统媒体控制（Android 11+ 快速设置媒体面板）、锁屏、蓝牙与耳机按键里。
  * 队列切换仍由应用侧 onNext / onPrev 承担（Media3 播放器只有单 MediaItem）。
  */
+@UnstableApi
 class PlaybackService : Service() {
 
     companion object {
@@ -90,6 +103,17 @@ class PlaybackService : Service() {
 
     private val binder = LocalBinder()
     private lateinit var player: ExoPlayer
+    /** 本机登录态，只注入到 B站 https 拉流请求；不写日志、不上传。 */
+    @Volatile private var biliCookie: String = ""
+    private val probeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var playGeneration = 0L
+    @Volatile private var probeGeneration = 0L
+    private lateinit var streamClient: OkHttpClient
+
+    fun updateBiliCookie(raw: String) {
+        biliCookie = raw.trim()
+        AppLog.i(AppLog.Tag.PLAYBACK, "B站 Cookie ${if (biliCookie.isBlank()) "已清除" else "已同步到拉流层"}")
+    }
     private val handler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -125,24 +149,30 @@ class PlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        val http = DefaultHttpDataSource.Factory()
-            .setUserAgent(UA)
-            .setAllowCrossProtocolRedirects(true)
+        // 逐文件移植 NeriPlayer 的拉流 DataSource：OkHttp 逐重定向保留请求头，
+        // BiliStreamCredentialInterceptor 防止登录 Cookie 被带到外部重定向域。
+        streamClient = OkHttpClient.Builder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .addNetworkInterceptor(BiliStreamCredentialInterceptor())
+            .build()
+        val http = OkHttpDataSource.Factory(streamClient)
             .setDefaultRequestProperties(mapOf("Accept" to "*/*"))
-            // 取流失败时快速切到下一个候选，不让单个死链拖住起播。
-            .setConnectTimeoutMs(5_000)
-            .setReadTimeoutMs(8_000)
         val resolving = ResolvingDataSource.Factory(http) { spec: DataSpec ->
-            val host = spec.uri.host.orEmpty()
-            val h = mutableMapOf<String, String>()
+            val host = BiliStreamHeaders.hostOf(spec.uri)
             when {
-                host.contains("bilibili") || host.contains("hdslb") || host.contains("bili") -> {
-                    h["Referer"] = "https://www.bilibili.com/"
-                    h["Origin"] = "https://www.bilibili.com"
+                // 上游同款：保留原 headers（含 Range）后注入 Referer / PC UA / 登录 Cookie。
+                BiliStreamHeaders.shouldInject(spec.uri, host) ->
+                    BiliStreamHeaders.build(spec, host, biliCookie)
+                host.contains("163.com") || host.contains("126.net") -> {
+                    val h = LinkedHashMap(spec.httpRequestHeaders)
+                    h["Referer"] = "https://music.163.com/"
+                    spec.buildUpon().setHttpRequestHeaders(h).build()
                 }
-                host.contains("163.com") || host.contains("126.net") -> h["Referer"] = "https://music.163.com/"
+                else -> spec
             }
-            if (h.isEmpty()) spec else spec.buildUpon().setHttpRequestHeaders(h).build()
         }
         val dataSource = DefaultDataSource.Factory(this, resolving)
         player = ExoPlayer.Builder(this)
@@ -176,9 +206,25 @@ class PlaybackService : Service() {
                 AppLog.e(AppLog.Tag.PLAYBACK,
                     "Media3 错误 code=${error.errorCode} host=$host cause=${error.cause?.toString()?.take(200)} msg=${error.message?.take(200)} 候选 ${candidateIndex + 1}/${candidates.size}")
                 if (candidateIndex + 1 < candidates.size) {
-                    candidateIndex++
-                    AppLog.w(AppLog.Tag.PLAYBACK, "切换下一条候选 ${candidateIndex + 1}/${candidates.size}")
-                    startCandidate()
+                    // 旧逻辑 9 条候选逐条 prepare，每条 403 要等 3~4 秒，累计 30 秒以上。
+                    // 现在并发探测剩余候选，只把真正返回 2xx 的地址排到前面。
+                    val gen = ++probeGeneration
+                    val playGen = playGeneration
+                    val rest = candidates.drop(candidateIndex + 1)
+                    probeScope.launch {
+                        val good = probeUrls(rest.take(8))
+                        withContext(Dispatchers.Main) {
+                            if (gen != probeGeneration || playGeneration != playGen) return@withContext
+                            if (good.isNotEmpty()) {
+                                candidates = candidates.take(candidateIndex + 1) + good +
+                                    rest.filter { it !in good }
+                                AppLog.i(AppLog.Tag.PLAYBACK, "并发预检留下 ${good.size} 条可用直链")
+                            }
+                            candidateIndex++
+                            AppLog.w(AppLog.Tag.PLAYBACK, "切换下一条候选 ${candidateIndex + 1}/${candidates.size}")
+                            startCandidate()
+                        }
+                    }
                 } else {
                     _errors.value = friendly(error)
                     notifyNow()
@@ -340,8 +386,12 @@ class PlaybackService : Service() {
 
     fun play(item: PlayItem, urls: List<String>) {
         AppLog.i(AppLog.Tag.PLAYBACK, "play() ${item.title}，传入 ${urls.size} 条地址")
-        candidates = urls.flatMap { raw ->
-            val u = Http.playable(raw)
+        val base = urls.map { Http.playable(it) }
+            .filter { it.startsWith("http") }.distinct()
+        // 上游同款排序：upos 主站优先、bilivideo 次之、第三方镜像最后。
+        val ordered = if (base.size > 1 && base.all { isBiliStreamUrl(it) })
+            prioritizeBiliStreamUrls(base.first(), base.drop(1)) else base
+        candidates = ordered.flatMap { u ->
             // https 优先：明文直链在 Android 9+ 常被拦截，先试 https 能省一次超时等待。
             listOfNotNull(Http.httpsVariant(u) ?: u, u)
         }.filter { it.startsWith("http") || it.startsWith("content://") || it.startsWith("file://") }
@@ -350,6 +400,7 @@ class PlaybackService : Service() {
             _errors.value = "这首暂时取不到播放链接。版权受限或接口不可用时，切换音源或填写 Cookie 试试"
             return
         }
+        playGeneration++
         current = item
         candidateIndex = 0
         _state.value = _state.value.copy(item = item, durationMs = item.durationMs)
@@ -357,6 +408,41 @@ class PlaybackService : Service() {
         loadCover(item.coverUrl)
         startCandidate()
         notifyNow(); updateCompatState()
+    }
+
+    /** 与播放器完全一致的请求头；Range 只取 2 字节，不消耗流量。 */
+    private fun headersFor(url: String): Map<String, String> {
+        val uri = android.net.Uri.parse(url)
+        val host = BiliStreamHeaders.hostOf(uri)
+        val h = LinkedHashMap<String, String>()
+        h["Accept"] = "*/*"
+        h["Range"] = "bytes=0-1"
+        when {
+            BiliStreamHeaders.shouldInject(uri, host) -> {
+                h["Referer"] = BiliStreamHeaders.BILI_REFERER
+                h["User-Agent"] = BiliStreamHeaders.BILI_USER_AGENT
+                if (url.startsWith("https", true) && host != BILI_AKAMAI_HOST && biliCookie.isNotBlank())
+                    h["Cookie"] = biliCookie
+            }
+            host.contains("163.com") || host.contains("126.net") ->
+                h["Referer"] = "https://music.163.com/"
+        }
+        return h
+    }
+
+    /** 并发短探测：只把 200/206 的直链留下，按响应耗时排序。 */
+    private suspend fun probeUrls(urls: List<String>): List<String> = coroutineScope {
+        if (urls.isEmpty()) return@coroutineScope emptyList()
+        urls.map { u -> async {
+            val t0 = System.currentTimeMillis()
+            val code = runCatching {
+                val req = Request.Builder().url(u).get().apply {
+                    headersFor(u).forEach { (k, v) -> header(k, v) }
+                }.build()
+                streamClient.newCall(req).execute().use { it.code }
+            }.getOrDefault(0)
+            if (code in 200..299) u to (System.currentTimeMillis() - t0) else null
+        } }.awaitAll().filterNotNull().sortedBy { it.second }.map { it.first }
     }
 
     private fun startCandidate() {
@@ -468,6 +554,7 @@ class PlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onDestroy() {
+        probeScope.cancel()
         handler.removeCallbacks(progressRunnable)
         scope.cancel()
         compatSession?.isActive = false
