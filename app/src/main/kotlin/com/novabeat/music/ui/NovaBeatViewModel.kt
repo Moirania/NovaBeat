@@ -55,6 +55,7 @@ import kotlinx.coroutines.flow.StateFlow
 import android.graphics.Bitmap
 import com.novabeat.music.data.auth.BiliQrLoginClient
 import com.novabeat.music.data.remote.YtMusicApi
+import com.novabeat.music.data.remote.BilibiliApi
 import com.novabeat.music.data.auth.NeteaseQrLoginClient
 import com.novabeat.music.data.auth.QrBitmap
 import com.novabeat.music.data.auth.NeteaseQrLoginSession
@@ -306,6 +307,12 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     var backupPlatform by mutableStateOf("qq"); private set
 
     var searchResults by mutableStateOf<List<Track>>(emptyList()); private set
+    /** 搜索结果按「每页条数」增量显示；点「加载更多」再展开一页。 */
+    var searchVisibleCount by mutableStateOf(20); private set
+    /** BV 号 / 收藏夹导入后展开的候选分 P 列表，供勾选加入自定义池或队列。 */
+    var biliImportResults by mutableStateOf<List<Track>>(emptyList()); private set
+    var biliImportSelected by mutableStateOf<Set<String>>(emptySet()); private set
+    var biliImportBusy by mutableStateOf(false); private set
     var localTracks by mutableStateOf<List<Track>>(emptyList()); private set
     var favorites by mutableStateOf<List<Track>>(emptyList()); private set
     var playlists by mutableStateOf<List<Playlist>>(emptyList()); private set
@@ -411,33 +418,59 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 val own = (downloadedTracks + localTracks + favorites + recent)
                     .filter { playableDirect(it) }
                     .distinctBy { it.id }
+                val cfg = settingsStore.settings.first()
+                val want = cfg.recommendCount
                 val hasSearchPlugin = mfPlugins.any { it.enabled && "search" in it.methods }
                 val word = MfPluginApi.DISCOVER_WORDS[recWordIndex % MfPluginApi.DISCOVER_WORDS.size]
-                // 不用用户先搜索：进首页就自动检索，再把直链预先取好，
-                // 推荐位上每首都带可播 url，点一下直接出声。
-                val found = if (hasSearchPlugin) withTimeoutOrNull(13_000) {
-                    runCatching { mfApi.search(word) }.getOrDefault(emptyList())
-                }.orEmpty() else withTimeoutOrNull(10_000) {
-                    runCatching { music.search(null, word, settingsStore.settings.first()) }
-                        .getOrDefault(emptyList())
-                }.orEmpty()
+                // 自定义推荐池：导入曲目 + 勾选音源×关键词 +（可选）本地文件夹曲目。
+                val found = if (cfg.customPoolEnabled) {
+                    val imported = parsePoolTracks(cfg.customPoolTracksJson)
+                    val words = cfg.customPoolKeywords.lines().map { it.trim() }
+                        .filter { it.length >= 2 }.take(6).ifEmpty { listOf(word) }
+                    val sources = cfg.customPoolSources.mapNotNull {
+                        runCatching { MusicSource.valueOf(it) }.getOrNull()
+                    }.ifEmpty { listOf(MusicSource.NETEASE, MusicSource.BILIBILI) }
+                    val searched = coroutineScope {
+                        words.flatMap { w -> sources.map { src -> w to src } }.map { (w, src) ->
+                            async {
+                                withTimeoutOrNull(8_000) {
+                                    runCatching { music.search(src, w, cfg) }.getOrDefault(emptyList())
+                                }.orEmpty()
+                            }
+                        }.awaitAll()
+                    }.flatten()
+                    val local = if (cfg.customPoolLocal) localTracks else emptyList()
+                    AppLog.i("SEARCH", "自定义推荐池：导入 ${imported.size} / 检索 ${searched.size} / 本地 ${local.size}")
+                    (imported + searched + local).distinctBy { it.id }
+                } else {
+                    // 默认：进首页自动检索，再把直链预先取好，点一下直接出声。
+                    if (hasSearchPlugin) withTimeoutOrNull(13_000) {
+                        runCatching { mfApi.search(word) }.getOrDefault(emptyList())
+                    }.orEmpty() else withTimeoutOrNull(10_000) {
+                        runCatching { music.search(null, word, cfg) }.getOrDefault(emptyList())
+                    }.orEmpty()
+                }
+                // 预取上限随推荐条数放大，但并发限 6，避免一次打出上百个请求被限流。
+                val budget = minOf(want * 2, 90)
+                val sem = Semaphore(6)
                 val auto = coroutineScope {
-                    found.take(16).map { t ->
+                    found.take(budget).map { t ->
                         async {
-                            when {
-                                playableDirect(t) -> t
-                                t.source == MusicSource.MUSICFREE ->
-                                    runCatching { mfApi.preResolve(t) }.getOrDefault(t)
-                                else -> {
-                                    val st = settingsStore.settings.first()
-                                    val u = withTimeoutOrNull(6_000) {
-                                        runCatching { music.resolveUrls(t, st) }.getOrDefault(emptyList())
-                                            .ifEmpty {
-                                                runCatching { music.resolveByQuery(t.title, t.artist, st) }
-                                                    .getOrDefault(emptyList())
-                                            }
-                                    }.orEmpty().firstOrNull().orEmpty()
-                                    if (u.isNotBlank()) t.copy(url = u) else t
+                            sem.withPermit {
+                                when {
+                                    playableDirect(t) -> t
+                                    t.source == MusicSource.MUSICFREE ->
+                                        runCatching { mfApi.preResolve(t) }.getOrDefault(t)
+                                    else -> {
+                                        val u = withTimeoutOrNull(6_000) {
+                                            runCatching { music.resolveUrls(t, cfg) }.getOrDefault(emptyList())
+                                                .ifEmpty {
+                                                    runCatching { music.resolveByQuery(t.title, t.artist, cfg) }
+                                                        .getOrDefault(emptyList())
+                                                }
+                                        }.orEmpty().firstOrNull().orEmpty()
+                                        if (u.isNotBlank()) t.copy(url = u) else t
+                                    }
                                 }
                             }
                         }
@@ -446,7 +479,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 val pool = (auto + own).distinctBy { it.id }
                 val fresh = pool.filter { it.id !in heard }
                 val base = fresh.ifEmpty { pool }
-                recommendations = base.shuffled(Random(recWordIndex * 31 + 7)).take(8)
+                recommendations = base.shuffled(Random(recWordIndex * 31 + 7)).take(want)
+                AppLog.i("SEARCH", "推荐池 ${recommendations.size}/$want 条（候选 ${found.size}）")
             } finally {
                 recommendLoading = false
             }
@@ -861,6 +895,37 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     fun setShowRomaji(v: Boolean) = viewModelScope.launch { settingsStore.setShowRomaji(v) }
     fun setHideCover(v: Boolean) = viewModelScope.launch { settingsStore.setHideCover(v) }
     fun setSeekStyle(v: SeekStyle) = viewModelScope.launch { settingsStore.setSeekStyle(v) }
+    fun setRecommendCount(v: Int) = viewModelScope.launch {
+        settingsStore.setRecommendCount(v); refreshRecommendations(force = true, user = true)
+    }
+    fun setPageSize(v: Int) = viewModelScope.launch {
+        settingsStore.setPageSize(v); searchVisibleCount = v
+    }
+    fun setCustomPoolEnabled(v: Boolean) = viewModelScope.launch {
+        settingsStore.setCustomPoolEnabled(v); refreshRecommendations(force = true, user = true)
+    }
+    fun setCustomPoolKeywords(v: String) = viewModelScope.launch { settingsStore.setCustomPoolKeywords(v) }
+    fun setCustomPoolLocal(v: Boolean) = viewModelScope.launch {
+        settingsStore.setCustomPoolLocal(v); refreshRecommendations(force = true, user = true)
+    }
+    fun toggleCustomPoolSource(name: String) = viewModelScope.launch {
+        val cur = settingsStore.settings.first().customPoolSources.toMutableList()
+        if (cur.contains(name)) cur.remove(name) else cur.add(name)
+        settingsStore.setCustomPoolSources(cur)
+        refreshRecommendations(force = true, user = true)
+    }
+    fun setBiliVideoMode(v: Boolean) = viewModelScope.launch {
+        settingsStore.setBiliVideoMode(v)
+        // 音频/视频用的不是同一条直链，切换时清掉缓存，下次点歌重新取流。
+        resolvedCache.clear()
+        snack = if (v) "B站视频画面已开启，重新点歌生效" else "已切回纯音频模式"
+    }
+    fun loadMoreSearch() {
+        if (searchVisibleCount < searchResults.size) searchVisibleCount += settings.value.pageSize
+    }
+    /** 播放页的 SurfaceView 直接绑到同进程的 Media3 播放器。 */
+    fun attachVideoSurface(sv: android.view.SurfaceView) { service?.attachVideoSurface(sv) }
+    fun clearVideoSurface() { service?.clearVideoSurface() }
 
     // ---- 用户导入的公开音源 ----
     /** 导入 LX / 洛雪音源脚本：在 WebView 运行时里真正执行，验证 inited 后保存。 */
@@ -1091,6 +1156,83 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         snack = "已从曲库移除（文件本身未删除）"
     }
 
+    // ---- BV 号 / 收藏夹导入与自定义池 ----
+    private fun encodePoolTracks(list: List<Track>): String {
+        val arr = org.json.JSONArray()
+        list.forEach { t ->
+            arr.put(org.json.JSONObject()
+                .put("id", t.id).put("title", t.title).put("artist", t.artist)
+                .put("album", t.album).put("cover", t.coverUrl)
+                .put("url", t.url).put("dur", t.durationMs)
+                .put("src", t.source.name).put("lyric", t.lyric))
+        }
+        return arr.toString()
+    }
+
+    private fun parsePoolTracks(raw: String): List<Track> = runCatching {
+        val arr = org.json.JSONArray(raw)
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val src = runCatching { MusicSource.valueOf(o.optString("src")) }
+                .getOrDefault(MusicSource.LOCAL)
+            Track(id = o.optString("id"), title = o.optString("title"),
+                artist = o.optString("artist"), album = o.optString("album"),
+                coverUrl = o.optString("cover"), url = o.optString("url"),
+                durationMs = o.optLong("dur", 0L), source = src,
+                lyric = o.optString("lyric"))
+        }.filter { it.id.isNotBlank() }
+    }.getOrDefault(emptyList())
+
+    /** 粘贴 BV 号、BV 链接、收藏夹链接（fid/media_id）或纯数字 ID。 */
+    fun importBiliList(raw: String) = viewModelScope.launch {
+        val parsed = music.biliParseImport(raw)
+        if (parsed == null) {
+            snack = "没识别出 BV 号或收藏夹 ID：粘贴 BV 开头 12 位，或带 fid= 的链接"
+            return@launch
+        }
+        biliImportBusy = true
+        val cookie = settingsStore.settings.first().biliCookie
+        val list = withTimeoutOrNull(13_000) {
+            if (parsed.first == "bv") music.biliByBvid(parsed.second, cookie)
+            else music.biliFavorites(parsed.second, cookie)
+        }.orEmpty()
+        biliImportBusy = false
+        biliImportResults = list
+        biliImportSelected = list.map { it.id }.toSet()
+        AppLog.i("BILI", "导入 ${parsed.first}=${parsed.second} → ${list.size} 条")
+        snack = if (list.isEmpty()) "没读到内容：收藏夹可能需要登录 Cookie，或该 BV 已失效"
+            else "展开 ${list.size} 条，可逐条勾选后加入推荐池 / 队列"
+    }
+
+    fun toggleBiliImport(id: String) {
+        val m = biliImportSelected.toMutableSet()
+        if (!m.add(id)) m.remove(id)
+        biliImportSelected = m
+    }
+
+    fun addBiliImportToPool() = viewModelScope.launch {
+        val chosen = biliImportResults.filter { it.id in biliImportSelected }
+        if (chosen.isEmpty()) { snack = "先勾选要加入的条目"; return@launch }
+        val old = parsePoolTracks(settingsStore.settings.first().customPoolTracksJson)
+        settingsStore.setCustomPoolTracksJson(encodePoolTracks((old + chosen).distinctBy { it.id }))
+        settingsStore.setCustomPoolEnabled(true)
+        snack = "已加入自定义推荐池 ${chosen.size} 条"
+        refreshRecommendations(force = true, user = true)
+    }
+
+    fun addBiliImportToQueue() {
+        val chosen = biliImportResults.filter { it.id in biliImportSelected }
+        if (chosen.isEmpty()) { snack = "先勾选要播放的条目"; return }
+        playTrack(chosen.first(), chosen)
+        snack = "已把 ${chosen.size} 条加入播放队列"
+    }
+
+    fun clearCustomPool() = viewModelScope.launch {
+        settingsStore.setCustomPoolTracksJson("")
+        snack = "自定义推荐池里的导入曲目已清空"
+        refreshRecommendations(force = true, user = true)
+    }
+
     // ---- 搜索 ----
     fun search(keyword: String = query) {
         val k = keyword.trim(); if (k.isEmpty()) return
@@ -1102,7 +1244,15 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 library.addSearch(k); searchHistory = library.searchHistory()
                 val s = settingsStore.settings.first()
-                val results = when (searchTarget) {
+                // BV 号直达：不走关键词检索，直接把该视频的全部分 P 展开成列表。
+                val bv = BilibiliApi.BV.find(k)?.value
+                val results = if (bv != null &&
+                    (selectedSource == null || selectedSource == MusicSource.BILIBILI)) {
+                    AppLog.i(AppLog.Tag.SEARCH, "BV 直达 $bv，展开分 P")
+                    withTimeoutOrNull(10_000) {
+                        runCatching { music.biliByBvid(bv, s.biliCookie) }.getOrDefault(emptyList())
+                    }.orEmpty()
+                } else when (searchTarget) {
                     SearchTarget.PODCAST, SearchTarget.HOST -> emptyList()
                     else -> when (selectedSource) {
                         // 只导入了 LX 脚本时，customSources 为空：脚本只补直链、不提供搜索，
@@ -1135,6 +1285,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 searchResults = results
+                searchVisibleCount = s.pageSize
                 AppLog.i(AppLog.Tag.SEARCH,
                     "「$k」source=${selectedSource?.name ?: "全部"} → ${results.size} 条，耗时 ${System.currentTimeMillis() - t0}ms；已装插件 ${mfPlugins.size} 个")
                 if (results.isEmpty()) snack = when (selectedSource) {
@@ -1360,7 +1511,13 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             resolving = true; resolvingId = track.id
             val s = settingsStore.settings.first()
             val urls = withTimeoutOrNull(7_000) {
-                val a = async { runCatching { music.resolveUrls(probe, s) }.getOrDefault(emptyList()) }
+                val a = async {
+                    // 视频模式用合并流（fnval=0，有画面也有声音），纯音频模式用 dash.audio。
+                    if (track.source == MusicSource.BILIBILI && s.biliVideoMode)
+                        runCatching { music.resolveBiliVideoUrl(probe.id, s.biliCookie) }.getOrDefault(emptyList())
+                    else
+                        runCatching { music.resolveUrls(probe, s) }.getOrDefault(emptyList())
+                }
                 val b = async { runCatching { music.resolveByQuery(track.title, track.artist, s) }.getOrDefault(emptyList()) }
                 val c = async { runCatching { scriptResolve(probe) }.getOrDefault(emptyList()) }
                 val d = async { runCatching { mfApi.resolve(probe) }.getOrDefault(emptyList()) }
@@ -1401,6 +1558,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         val gen = ++lyricGeneration
         lyrics = ""
         AppLog.d(AppLog.Tag.PLAYBACK, "歌词代次 → $gen（${track.title}）")
+        // 非视频模式立刻解绑画面，避免上一首 B站视频残留在 SurfaceView 上。
+        if (track.source != MusicSource.BILIBILI || !settings.value.biliVideoMode) clearVideoSurface()
         playOrPending(
             PlayItem(track.id, track.title, track.artist,
                 effectiveCover(track, _settings.value.hideCover), track.durationMs, false),

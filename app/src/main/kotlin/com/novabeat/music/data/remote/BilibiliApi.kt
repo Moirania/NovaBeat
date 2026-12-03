@@ -3,6 +3,9 @@ package com.novabeat.music.data.remote
 import com.novabeat.music.core.model.MusicSource
 import com.novabeat.music.core.model.Track
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -13,11 +16,14 @@ import java.security.MessageDigest
  * WBI 签名（nav 取 img_key/sub_key → mixinKeyEncTab 重排 → w_rid）与匿名 buvid3/buvid4/b_nut；
  * WBI 通道失败时回退旧版 search/type 通道。view 取 cid、playurl(fnval=16) 取 dash.audio。
  * Cookie 仅用于提高可用率，不内置账号。
+ *
+ * 20261203.1 扩展：多页检索、BV 号直达、分 P 列表、收藏夹导入、合并流视频地址。
  */
 class BilibiliApi {
     companion object {
         const val API = "https://api.bilibili.com"
         const val REFERER = "https://www.bilibili.com/"
+        val BV = Regex("""BV[0-9A-Za-z]{10}""")
         val MIXIN = intArrayOf(
             46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
             27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13,
@@ -25,6 +31,10 @@ class BilibiliApi {
             22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52
         )
     }
+
+    /** 一个分 P：cid 决定取哪一段流。 */
+    data class Page(val bvid: String, val cid: Long, val index: Int, val part: String,
+                    val durationSec: Long, val cover: String, val title: String)
 
     @Volatile private var mixinKey = ""
     @Volatile private var mixinAt = 0L
@@ -80,13 +90,13 @@ class BilibiliApi {
         }
     }
 
-    private suspend fun searchWbi(keyword: String, cookie: String): List<Track> {
+    private suspend fun searchWbi(keyword: String, cookie: String, page: Int, size: Int): List<Track> {
         val key = getMixin()
         if (key.isBlank()) return emptyList()
         val wts = (System.currentTimeMillis() / 1000).toString()
         val params = sortedMapOf(
             "keyword" to keyword, "search_type" to "video",
-            "page" to "1", "page_size" to "20", "wts" to wts,
+            "page" to page.toString(), "page_size" to size.toString(), "wts" to wts,
         )
         val sorted = params.entries.joinToString("&") { "${it.key}=${Http.encode(it.value)}" }
         val signed = md5(sorted + key)
@@ -97,25 +107,126 @@ class BilibiliApi {
             ?: root.optJSONArray("result"))
     }
 
-    private suspend fun searchLegacy(keyword: String, cookie: String): List<Track> {
-        val url = "$API/x/web-interface/search/type?search_type=video&keyword=${Http.encode(keyword)}&page=1"
+    private suspend fun searchLegacy(keyword: String, cookie: String, page: Int): List<Track> {
+        val url = "$API/x/web-interface/search/type?search_type=video&keyword=${Http.encode(keyword)}&page=$page"
         val root = Http.getJson(url, headers(cookie))
         return toTracks(root.optJSONObject("data")?.optJSONArray("result")
             ?: root.optJSONArray("result"))
     }
 
-    suspend fun search(keyword: String, cookie: String = ""): List<Track> = withContext(Dispatchers.IO) {
+    /** 一次关键词检索并发拉多页，解决「歌曲列表太少」。 */
+    suspend fun searchPaged(keyword: String, cookie: String = "", pages: Int = 3): List<Track> =
+        withContext(Dispatchers.IO) {
+            ensureFingerprint()
+            val wbi = getMixin()
+            val list = coroutineScope {
+                (1..pages.coerceIn(1, 4)).map { p ->
+                    async {
+                        runCatching {
+                            if (wbi.isNotBlank()) searchWbi(keyword, cookie, p, 30)
+                            else searchLegacy(keyword, cookie, p)
+                        }.getOrDefault(emptyList())
+                    }
+                }.awaitAll()
+            }.flatten()
+            // WBI 通道整批失败时再走旧版第一页兜底
+            val merged = list.distinctBy { it.id }
+            if (merged.isNotEmpty()) merged
+            else runCatching { searchLegacy(keyword, cookie, 1) }.getOrDefault(emptyList())
+        }
+
+    suspend fun search(keyword: String, cookie: String = ""): List<Track> = searchPaged(keyword, cookie, 3)
+
+    /** x/web-interface/view：一次拿到标题、封面与全部分 P。 */
+    suspend fun view(bvid: String, cookie: String = ""): JSONObject? = withContext(Dispatchers.IO) {
         ensureFingerprint()
-        val wbi = runCatching { searchWbi(keyword, cookie) }.getOrDefault(emptyList())
-        if (wbi.isNotEmpty()) wbi else runCatching { searchLegacy(keyword, cookie) }.getOrDefault(emptyList())
+        runCatching {
+            Http.getJson("$API/x/web-interface/view?bvid=$bvid", headers(cookie))
+                .optJSONObject("data")
+        }.getOrNull()
     }
 
+    suspend fun pages(bvid: String, cookie: String = ""): List<Page> = withContext(Dispatchers.IO) {
+        val d = view(bvid, cookie) ?: return@withContext emptyList()
+        val title = d.optString("title")
+        val cover = d.optString("pic").let { if (it.startsWith("//")) "https:$it" else Http.https(it) }
+        val arr = d.optJSONArray("pages") ?: return@withContext emptyList()
+        (0 until arr.length()).mapNotNull { i ->
+            val p = arr.optJSONObject(i) ?: return@mapNotNull null
+            val cid = p.optLong("cid", 0L)
+            if (cid == 0L) return@mapNotNull null
+            Page(bvid = bvid, cid = cid, index = p.optInt("page", i + 1),
+                part = p.optString("part").ifBlank { "P${i + 1}" },
+                durationSec = p.optLong("duration", 0L), cover = cover, title = title)
+        }
+    }
+
+    /** BV 号直达：多 P 视频展开成逐 P 曲目，单 P 也走同一结构。 */
+    suspend fun byBvid(bvid: String, cookie: String = ""): List<Track> = withContext(Dispatchers.IO) {
+        val ps = pages(bvid, cookie)
+        val d = view(bvid, cookie)
+        val author = d?.optJSONObject("owner")?.optString("name").orEmpty().ifBlank { "哔哩哔哩" }
+        if (ps.isEmpty()) {
+            // view 拿不到 pages 时至少给一条，让 BV 直达不至于空手而归
+            return@withContext listOf(Track(id = "bili_$bvid", title = d?.optString("title").orEmpty()
+                .ifBlank { bvid }, artist = author,
+                coverUrl = d?.optString("pic").orEmpty().let { if (it.startsWith("//")) "https:$it" else it },
+                source = MusicSource.BILIBILI))
+        }
+        ps.map { p ->
+            Track(
+                id = "bili_${p.bvid}|${p.cid}",
+                title = if (ps.size > 1) "${p.title} · ${p.part}" else p.title,
+                artist = author, album = p.title, coverUrl = p.cover,
+                durationMs = p.durationSec * 1000L, source = MusicSource.BILIBILI,
+            )
+        }
+    }
+
+    /** 收藏夹内容：media_id 即 fid，公开收藏夹无需登录也可读取部分内容。 */
+    suspend fun favorites(mediaId: String, cookie: String = ""): List<Track> = withContext(Dispatchers.IO) {
+        ensureFingerprint()
+        runCatching {
+            val root = Http.getJson(
+                "$API/x/v3/fav/resource/list?media_id=${Http.encode(mediaId)}&pn=1&ps=40&order=mtime&type=0",
+                headers(cookie))
+            if (root.optInt("code", -1) != 0) return@withContext emptyList()
+            val arr = root.optJSONObject("data")?.optJSONArray("medias") ?: return@withContext emptyList()
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val bvid = o.optString("bvid")
+                if (bvid.isBlank()) return@mapNotNull null
+                Track(id = "bili_$bvid", title = o.optString("title"),
+                    artist = o.optJSONObject("upper")?.optString("name").orEmpty().ifBlank { "哔哩哔哩" },
+                    coverUrl = o.optString("cover").let { if (it.startsWith("//")) "https:$it" else it },
+                    durationMs = o.optLong("duration", 0L) * 1000L,
+                    source = MusicSource.BILIBILI)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /** 从「BV 号 / 收藏夹链接 / 纯 media_id」里解析出第一条意图。 */
+    fun parseImport(raw: String): Pair<String, String>? {
+        val t = raw.trim()
+        if (t.isBlank()) return null
+        BV.find(t)?.let { return "bv" to it.value }
+        Regex("""(?:fid|media_id)[=:]\s*(\d+)""", RegexOption.IGNORE_CASE).find(t)?.let {
+            return "fav" to it.groupValues[1]
+        }
+        if (t.all { it.isDigit() } && t.length >= 6) return "fav" to t
+        return null
+    }
+
+    /** 取流：id 形如 bili_BVxxx 或 bili_BVxxx|<cid>（分 P）。 */
     suspend fun resolveUrls(id: String, cookie: String = ""): List<String> = withContext(Dispatchers.IO) {
         ensureFingerprint()
-        val bvid = id.removePrefix("bili_")
+        val raw = id.removePrefix("bili_")
+        val bvid = raw.substringBefore('|')
+        val cidFixed = raw.substringAfter('|', "").toLongOrNull() ?: 0L
         runCatching {
-            val cid = Http.getJson("$API/x/web-interface/view?bvid=$bvid", headers(cookie))
-                .optJSONObject("data")?.optLong("cid", 0L) ?: 0L
+            val cid = if (cidFixed > 0L) cidFixed else
+                Http.getJson("$API/x/web-interface/view?bvid=$bvid", headers(cookie))
+                    .optJSONObject("data")?.optLong("cid", 0L) ?: 0L
             if (cid == 0L) return@withContext emptyList()
             val root = Http.getJson("$API/x/player/playurl?bvid=$bvid&cid=$cid&fnval=16&fourk=1", headers(cookie))
             val out = mutableListOf<String>()
@@ -134,6 +245,36 @@ class BilibiliApi {
             }
             if (out.isEmpty()) root.optJSONObject("data")?.optJSONArray("durl")?.let { du ->
                 for (i in 0 until du.length()) addUrl(du.optJSONObject(i)?.optString("url").orEmpty())
+            }
+            out.distinct()
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * 视频模式：fnval=0 取 durl 合并流（音视频同轨，Media3 直接出画面又有声音）。
+     * dash 的 video 轨是无声的，不适合单 MediaItem 直接播，所以不取它。
+     */
+    suspend fun resolveVideoUrl(id: String, cookie: String = ""): List<String> = withContext(Dispatchers.IO) {
+        ensureFingerprint()
+        val raw = id.removePrefix("bili_")
+        val bvid = raw.substringBefore('|')
+        val cidFixed = raw.substringAfter('|', "").toLongOrNull() ?: 0L
+        runCatching {
+            val cid = if (cidFixed > 0L) cidFixed else
+                Http.getJson("$API/x/web-interface/view?bvid=$bvid", headers(cookie))
+                    .optJSONObject("data")?.optLong("cid", 0L) ?: 0L
+            if (cid == 0L) return@withContext emptyList()
+            val root = Http.getJson("$API/x/player/playurl?bvid=$bvid&cid=$cid&fnval=0&fourk=1", headers(cookie))
+            val out = mutableListOf<String>()
+            val add = { u: String -> if (u.startsWith("//")) out += "https:$u" else if (u.startsWith("http")) out += u }
+            root.optJSONObject("data")?.optJSONArray("durl")?.let { du ->
+                for (i in 0 until du.length()) {
+                    val d = du.optJSONObject(i) ?: continue
+                    add(d.optString("url"))
+                    d.optJSONArray("backup_url")?.let { b ->
+                        for (j in 0 until b.length()) add(b.optString(j))
+                    }
+                }
             }
             out.distinct()
         }.getOrDefault(emptyList())

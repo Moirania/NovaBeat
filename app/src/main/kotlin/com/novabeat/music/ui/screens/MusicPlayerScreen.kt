@@ -1,6 +1,10 @@
 package com.novabeat.music.ui.screens
 
 import android.content.Context
+import android.view.SurfaceView
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.viewinterop.AndroidView
+import com.novabeat.music.core.model.MusicSource
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -286,6 +290,15 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                             )
                         }
                     }
+                }
+                // B站视频模式：合并流带画面，SurfaceView 覆盖在封面/歌词之上。
+                // 关闭开关或切到别的音源时该层消失，startPlayback 会解绑上一块画面。
+                if (settings.biliVideoMode && track?.source == MusicSource.BILIBILI) {
+                    AndroidView(
+                        factory = { ctx -> SurfaceView(ctx).also { vm.attachVideoSurface(it) } },
+                        update = { sv -> vm.attachVideoSurface(sv) },
+                        modifier = Modifier.fillMaxSize().background(Color.Black),
+                    )
                 }
             }
 

@@ -51,6 +51,14 @@ class MusicRepository(
             ?.takeIf { it.isNotBlank() })
     }
 
+    /** BV 号直达 / 分 P 列表 / 收藏夹导入 / 视频合并流，转给 B站 API。 */
+    suspend fun biliPages(bvid: String, cookie: String) = bilibili.pages(bvid, cookie)
+    suspend fun biliByBvid(bvid: String, cookie: String): List<Track> = bilibili.byBvid(bvid, cookie)
+    suspend fun biliFavorites(mediaId: String, cookie: String): List<Track> = bilibili.favorites(mediaId, cookie)
+    suspend fun biliParseImport(raw: String) = bilibili.parseImport(raw)
+    suspend fun resolveBiliVideoUrl(id: String, cookie: String): List<String> =
+        bilibili.resolveVideoUrl(id, cookie)
+
     private fun cleanTitle(title: String): String = title
         .substringBefore("(").substringBefore("（")
         .substringBefore("[").substringBefore("【").trim()
@@ -60,7 +68,8 @@ class MusicRepository(
             when (source) {
                 MusicSource.LOCAL -> scanLocal()
                 MusicSource.NETEASE -> netease.search(keyword, s.neteaseCookie)
-                MusicSource.BILIBILI -> bilibili.search(keyword, s.biliCookie)
+                // 一次并发拉 3 页（每页 30 条），列表不再只有 20 首。
+                MusicSource.BILIBILI -> bilibili.searchPaged(keyword, s.biliCookie, 3)
                 MusicSource.BACKUP -> backup.search(keyword, s.backupPlatform, s.backupBase)
                 MusicSource.CUSTOM -> emptyList() // 由 ViewModel 用已导入的配置单独检索
                 MusicSource.MUSICFREE -> emptyList() // 由 ViewModel 走 MfPluginApi 检索

@@ -45,6 +45,8 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -88,6 +90,7 @@ import com.novabeat.music.data.remote.BackupMusicApi
 import com.novabeat.music.core.model.LyricAlign
 import com.novabeat.music.core.model.LyricAnimation
 import com.novabeat.music.data.settings.LyricLayout
+import com.novabeat.music.core.model.MusicSource
 import com.novabeat.music.data.settings.UserSettings
 import com.novabeat.music.core.log.AppLog
 import com.novabeat.music.ui.MfTestState
@@ -157,6 +160,8 @@ fun SettingsSheet(
     var showYtWeb by remember { mutableStateOf(false) }
     var ytCookieInput by remember { mutableStateOf("") }
     var newSourceName by remember { mutableStateOf("") }
+    var biliImportInput by remember { mutableStateOf("") }
+    var poolKeywords by remember(s.customPoolKeywords) { mutableStateOf(s.customPoolKeywords) }
     var newSourceUrl by remember { mutableStateOf("") }
     var newSourceReferer by remember { mutableStateOf("") }
 
@@ -693,6 +698,122 @@ fun SettingsSheet(
             }
             item { Text("在线内容遵循对应平台规则；应用不提供密钥、规避付费 / DRM / 地区限制的方案。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item { GroupLabel("歌曲列表与推荐池") }
+            item {
+                Text("首页「为你推荐」与搜索列表的条数、来源都可以自己定；导入的 BV / 收藏夹曲目会存成本机列表，直接当首页推荐用。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("为你推荐条数（当前 ${s.recommendCount} 首）", style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(30, 50, 100).forEach { n ->
+                            FilterChip(selected = s.recommendCount == n,
+                                onClick = { vm.setRecommendCount(n) }, label = { Text("$n 首") })
+                        }
+                    }
+                    Text("搜索每页条数（当前 ${s.pageSize} 首）", style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(10, 20, 30, 50).forEach { n ->
+                            FilterChip(selected = s.pageSize == n,
+                                onClick = { vm.setPageSize(n) }, label = { Text("$n") })
+                        }
+                    }
+                    Text("搜索结果一次拉 3 页，底部点「加载更多」逐页展开。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            item { SettingToggle("自定义推荐池", "用自己勾的音源 + 关键词生成首页推荐，也能把 BV / 收藏夹曲目钉进来",
+                s.customPoolEnabled) { vm.setCustomPoolEnabled(it) } }
+            if (s.customPoolEnabled) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("发现关键词（每行一个，留空用默认「热门」）", style = MaterialTheme.typography.titleSmall)
+                        OutlinedTextField(value = poolKeywords, onValueChange = { poolKeywords = it },
+                            minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth(),
+                            placeholder = { Text("热门\n周杰伦\n日语歌") })
+                        Button(onClick = { vm.setCustomPoolKeywords(poolKeywords); vm.refreshRecommendations(force = true, user = true) }) {
+                            Text("保存关键词并刷新", maxLines = 1)
+                        }
+                    }
+                }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("参与检索的音源", style = MaterialTheme.typography.titleSmall)
+                        WrapRow {
+                            MusicSource.entries.filter { it != MusicSource.CUSTOM && it != MusicSource.MUSICFREE }
+                                .forEach { src ->
+                                    FilterChip(selected = src.name in s.customPoolSources,
+                                        onClick = { vm.toggleCustomPoolSource(src.name) },
+                                        label = { Text(src.label) })
+                                }
+                        }
+                        Text("不选时默认用网易云 + B站。", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                item { SettingToggle("混入本地文件夹曲目", "把媒体库文件夹里的本地歌曲也放进推荐池",
+                    s.customPoolLocal) { vm.setCustomPoolLocal(it) } }
+                item {
+                    Row(verticalArrangement = Alignment.CenterVertically) {
+                        Text("已钉入的本机曲目：${runCatching {
+                            org.json.JSONArray(s.customPoolTracksJson).length()
+                        }.getOrDefault(0)} 首", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { vm.clearCustomPool() }) { Text("清空", maxLines = 1) }
+                    }
+                }
+            }
+            item { GroupLabel("B站 BV 号 / 收藏夹导入") }
+            item {
+                Text("粘贴 BV 号、视频链接、收藏夹链接（带 fid= 或 media_id=）或纯数字收藏夹 ID；"
+                    + "多 P 视频会展开成逐 P 列表，勾选后加入推荐池或直接进播放队列。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(value = biliImportInput, onValueChange = { biliImportInput = it },
+                        label = { Text("BV 号 / 收藏夹链接") }, singleLine = true,
+                        modifier = Modifier.weight(1f))
+                    Button(onClick = { vm.importBiliList(biliImportInput) },
+                        enabled = !vm.biliImportBusy) { Text("解析", maxLines = 1) }
+                }
+            }
+            if (vm.biliImportBusy) {
+                item { CircularProgressIndicator(modifier = Modifier.padding(12.dp)) }
+            }
+            if (vm.biliImportResults.isNotEmpty()) {
+                items(vm.biliImportResults, key = { it.id }) { t ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = t.id in vm.biliImportSelected,
+                            onCheckedChange = { vm.toggleBiliImport(t.id) })
+                        Column(Modifier.weight(1f)) {
+                            Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodyMedium)
+                            Text(t.artist, maxLines = 1, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { vm.addBiliImportToPool() }) { Text("加入推荐池", maxLines = 1) }
+                        Button(onClick = { vm.addBiliImportToQueue() }) { Text("加入播放队列", maxLines = 1) }
+                    }
+                }
+            }
+            item { GroupLabel("B站播放") }
+            item { SettingToggle("显示视频画面（音频 + 画面）",
+                "关闭时只取 dash.audio 纯音频；开启时走合并流，在播放页显示画面。切换后重新点歌生效。部分高码率仍需 Cookie。",
+                s.biliVideoMode) { vm.setBiliVideoMode(it) } }
+            item { Text("搜索框直接输入 BV 号也能展开该视频的全部分 P。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant) }
+
             item { GroupLabel("关于") }
             item {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)

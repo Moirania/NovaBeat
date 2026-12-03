@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -207,7 +208,7 @@ fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
             } else {
                 // 每一行都从「未展开」状态开始，错相做容器形变：缩放 + 上滑 + 淡入，
                 // 视觉上像从搜索框剥出一块块饼干，而不是整页静态音波柱。
-                itemsIndexed(vm.searchResults,
+                itemsIndexed(vm.searchResults.take(vm.searchVisibleCount),
                     key = { _, t -> "r_${vm.query}_${t.id}" }) { index, t ->
                     val reveal = remember(t.id, vm.query) {
                         MutableTransitionState(false).apply { targetState = true }
@@ -233,6 +234,16 @@ fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                                 }
                             }
                         })
+                    }
+                }
+            }
+            if (vm.searchResults.size > vm.searchVisibleCount) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center) {
+                        Button(onClick = { vm.loadMoreSearch() }) {
+                            Text("加载更多（还有 ${vm.searchResults.size - vm.searchVisibleCount} 首）", maxLines = 1)
+                        }
                     }
                 }
             }

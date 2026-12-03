@@ -12,29 +12,25 @@ import moe.ouom.neriplayer.data.model.youtube.auth.YouTubeAuthState
 import moe.ouom.neriplayer.platform.youtube.api.auth.YouTubeAuthProvider
 import moe.ouom.neriplayer.platform.youtube.api.auth.parseCookieHeader
 import moe.ouom.neriplayer.platform.youtube.api.client.YouTubeMusicClient
-import moe.ouom.neriplayer.platform.youtube.api.protocol.YouTubeMusicSearchFilter
+import moe.ouom.neriplayer.data.model.youtube.music.YouTubeMusicSearchFilter
 import moe.ouom.neriplayer.platform.youtube.repository.YouTubeMusicPlaybackRepository
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
-/**
- * NovaBeat → NeriPlayer 完整 YouTube Music 链路的桥接。
- *
- * 上游 70 个 Kotlin 文件已按原包名逐文件移植到 `moe/ouom/neriplayer/**`，
- * 这里只做三件事：把本机 Cookie 包成上游的 `YouTubeAuthBundle`、把上游搜索结果
- * 映射成 NovaBeat 的 `Track`、把 `getBestPlayableAudio` 的结果交给播放器。
- *
- * 因此取流走的是上游真实链路：`YouTubeMusicPlaybackRepository` → bootstrap →
- * poToken provider（WebView / BotGuard）/ EJS challenge solver（JavaScriptSandbox
- * 或 WebView fallback）/ signatureCipher 解密 / NewPipe 回退 / HLS manifest，
- * 而不是上一版那条简化 Innertube 直链。
- */
+// NovaBeat → NeriPlayer 完整 YouTube Music 链路的桥接。
+// 上游 70 个 Kotlin 文件已按原包名逐文件移植到 `moe/ouom/neriplayer/**`，
+// 这里只做三件事：把本机 Cookie 包成上游的 `YouTubeAuthBundle`、把上游搜索结果
+// 映射成 NovaBeat 的 `Track`、把 `getBestPlayableAudio` 的结果交给播放器。
+// 因此取流走的是上游真实链路：`YouTubeMusicPlaybackRepository` → bootstrap →
+// poToken provider（WebView / BotGuard）/ EJS challenge solver（JavaScriptSandbox
+// 或 WebView fallback）/ signatureCipher 解密 / NewPipe 回退 / HLS manifest，
+// 而不是上一版那条简化 Innertube 直链。
 class YtMusicApi(private val context: Context) {
 
     companion object {
         private const val TAG = "YTM"
 
-        /** 沿用上游 YouTubeAuthImportParser 的字段口径：只认 cookie 行或分号键值。 */
+        // 沿用上游 YouTubeAuthImportParser 的字段口径：只认 cookie 行或分号键值。
         fun parseCookie(raw: String): String {
             val t = raw.trim()
             if (t.isBlank()) return ""
@@ -76,13 +72,11 @@ class YtMusicApi(private val context: Context) {
         )
     }
 
-    /** 上游官方客户端：search / browse / player，含 bootstrap 与重试。 */
+    // 上游官方客户端：search / browse / player，含 bootstrap 与重试。
     private val client: YouTubeMusicClient by lazy { YouTubeMusicClient(authProvider, http) }
 
-    /**
-     * 上游完整取流仓库：EJS challenge（androidx.javascriptengine）、poToken、
-     * streaming cipher 解密、NewPipe 回退、HLS 与缓存都在这里。
-     */
+    // 上游完整取流仓库：EJS challenge（androidx.javascriptengine）、poToken、
+// streaming cipher 解密、NewPipe 回退、HLS 与缓存都在这里。
     private val playback: YouTubeMusicPlaybackRepository by lazy {
         YouTubeMusicPlaybackRepository(
             okHttpClient = http,
@@ -113,7 +107,7 @@ class YtMusicApi(private val context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    /** 走完整链路取一条可播地址；HLS manifest 也一并返回（Media3 已接 exoplayer-hls）。 */
+    // 走完整链路取一条可播地址；HLS manifest 也一并返回（Media3 已接 exoplayer-hls）。
     suspend fun resolveUrls(id: String, cookie: String): List<String> = withContext(Dispatchers.IO) {
         updateCookie(cookie)
         val vid = id.removePrefix("ytm_")

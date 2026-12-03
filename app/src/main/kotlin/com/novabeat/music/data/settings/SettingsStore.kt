@@ -54,6 +54,15 @@ data class UserSettings(
     val showRomaji: Boolean = false,
     val hideCover: Boolean = false,
     val seekStyle: SeekStyle = SeekStyle.CAPSULE,
+    // 20261203.1 重构建：歌曲列表扩容、自定义推荐池、B站视频模式。
+    val recommendCount: Int = 30,          // 首页「为你推荐」条数：30 / 50 / 100
+    val pageSize: Int = 20,                // 搜索结果每页条数
+    val customPoolEnabled: Boolean = false,
+    val customPoolSources: List<String> = emptyList(),  // 勾选的音源 name
+    val customPoolKeywords: String = "",   // 换行分隔的发现词
+    val customPoolLocal: Boolean = true,   // 把媒体库文件夹里的本地曲目混入池
+    val customPoolTracksJson: String = "", // BV / 收藏夹导入并勾选后的本机曲目
+    val biliVideoMode: Boolean = false,    // B站视频：false=纯音频 dash.audio，true=合并流带画面
 )
 
 class SettingsStore(private val context: Context) {
@@ -86,6 +95,14 @@ class SettingsStore(private val context: Context) {
         val SHOW_ROMAJI = booleanPreferencesKey("show_romaji")
         val HIDE_COVER = booleanPreferencesKey("hide_cover")
         val SEEK_STYLE = stringPreferencesKey("seek_style")
+        val RECOMMEND_COUNT = intPreferencesKey("recommend_count")
+        val PAGE_SIZE = intPreferencesKey("page_size")
+        val CUSTOM_POOL_ENABLED = booleanPreferencesKey("custom_pool_enabled")
+        val CUSTOM_POOL_SOURCES = stringPreferencesKey("custom_pool_sources")
+        val CUSTOM_POOL_KEYWORDS = stringPreferencesKey("custom_pool_keywords")
+        val CUSTOM_POOL_LOCAL = booleanPreferencesKey("custom_pool_local")
+        val CUSTOM_POOL_TRACKS = stringPreferencesKey("custom_pool_tracks")
+        val BILI_VIDEO_MODE = booleanPreferencesKey("bili_video_mode")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { p ->
@@ -123,6 +140,15 @@ class SettingsStore(private val context: Context) {
             hideCover = p[Keys.HIDE_COVER] ?: false,
             seekStyle = runCatching { SeekStyle.valueOf(p[Keys.SEEK_STYLE] ?: SeekStyle.CAPSULE.name) }
                 .getOrDefault(SeekStyle.CAPSULE),
+            recommendCount = (p[Keys.RECOMMEND_COUNT] ?: 30).coerceIn(8, 100),
+            pageSize = (p[Keys.PAGE_SIZE] ?: 20).coerceIn(10, 50),
+            customPoolEnabled = p[Keys.CUSTOM_POOL_ENABLED] ?: false,
+            customPoolSources = p[Keys.CUSTOM_POOL_SOURCES].orEmpty().split(",")
+                .map { it.trim() }.filter { it.isNotBlank() },
+            customPoolKeywords = p[Keys.CUSTOM_POOL_KEYWORDS].orEmpty(),
+            customPoolLocal = p[Keys.CUSTOM_POOL_LOCAL] ?: true,
+            customPoolTracksJson = p[Keys.CUSTOM_POOL_TRACKS].orEmpty(),
+            biliVideoMode = p[Keys.BILI_VIDEO_MODE] ?: false,
         )
     }
 
@@ -156,6 +182,16 @@ class SettingsStore(private val context: Context) {
     suspend fun setShowRomaji(value: Boolean) = edit { it[Keys.SHOW_ROMAJI] = value }
     suspend fun setHideCover(value: Boolean) = edit { it[Keys.HIDE_COVER] = value }
     suspend fun setSeekStyle(value: SeekStyle) = edit { it[Keys.SEEK_STYLE] = value.name }
+    suspend fun setRecommendCount(v: Int) = edit { it[Keys.RECOMMEND_COUNT] = v.coerceIn(8, 100) }
+    suspend fun setPageSize(v: Int) = edit { it[Keys.PAGE_SIZE] = v.coerceIn(10, 50) }
+    suspend fun setCustomPoolEnabled(v: Boolean) = edit { it[Keys.CUSTOM_POOL_ENABLED] = v }
+    suspend fun setCustomPoolSources(v: List<String>) = edit {
+        it[Keys.CUSTOM_POOL_SOURCES] = v.distinct().filter { it.isNotBlank() }.joinToString(",")
+    }
+    suspend fun setCustomPoolKeywords(v: String) = edit { it[Keys.CUSTOM_POOL_KEYWORDS] = v }
+    suspend fun setCustomPoolLocal(v: Boolean) = edit { it[Keys.CUSTOM_POOL_LOCAL] = v }
+    suspend fun setCustomPoolTracksJson(v: String) = edit { it[Keys.CUSTOM_POOL_TRACKS] = v }
+    suspend fun setBiliVideoMode(v: Boolean) = edit { it[Keys.BILI_VIDEO_MODE] = v }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit { block(it) }

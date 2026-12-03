@@ -113,6 +113,15 @@ class PlaybackService : Service() {
 
     inner class LocalBinder : Binder() { fun service(): PlaybackService = this@PlaybackService }
 
+    /** 同进程 UI 直接绑定视频画面；未初始化时返回 null。 */
+    fun exoPlayer(): ExoPlayer? = if (::player.isInitialized) player else null
+    fun attachVideoSurface(sv: android.view.SurfaceView) {
+        if (::player.isInitialized) player.setVideoSurfaceView(sv)
+    }
+    fun clearVideoSurface() {
+        if (::player.isInitialized) player.clearVideoSurfaceView()
+    }
+
     override fun onCreate() {
         super.onCreate()
         createChannel()
