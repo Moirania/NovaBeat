@@ -58,6 +58,11 @@ object AppLog {
     @Volatile private var started = false
     @Volatile private var sessionId: String = ""
     @Volatile private var header: String = ""
+    @Volatile private var versionName: String = "unknown"
+
+    /** 文件名安全化：保留字母数字、点、连字符、下划线，其余换下划线。 */
+    private fun fileSafe(s: String): String = s.trim()
+        .replace(Regex("""[^A-Za-z0-9._\-]"""), "_").take(64).ifBlank { "unknown" }
 
     private fun deviceName(): String {
         val raw = Build.MODEL?.takeIf { it.isNotBlank() } ?: Build.DEVICE ?: "Android"
@@ -65,8 +70,9 @@ object AppLog {
         return raw.trim().replace(Regex("""[\\/:*?"<>|\s]+"""), "_").take(32).ifBlank { "Android" }
     }
 
-    /** 导出文件名：NovaBeat_<设备名>_<yyyyMMdd_HHmmss>.log */
-    fun exportName(): String = "NovaBeat_${deviceName()}_${stamp()}.log"
+    /** 导出文件名：软件名-版本号-设备型号-yyyyMMdd_HHmmss.log */
+    fun exportName(): String =
+        "NovaBeat-${fileSafe(versionName)}-${deviceName()}-${stamp()}.log"
 
     fun init(app: Application) {
         synchronized(lock) {
@@ -78,6 +84,7 @@ object AppLog {
                 Integer.toHexString(System.identityHashCode(this))
             val pm = app.packageManager
             val ver = runCatching { pm.getPackageInfo(app.packageName, 0).versionName }.getOrDefault("?")
+            versionName = ver ?: "unknown"
             val vcode = runCatching {
                 val p = pm.getPackageInfo(app.packageName, 0)
                 if (Build.VERSION.SDK_INT >= 28) p.longVersionCode else p.versionCode.toLong()

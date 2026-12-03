@@ -21,6 +21,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 
 /** 四个音源的统一入口：搜索、地址解析、兜底、封面补齐、歌词、本地扫描。 */
@@ -121,16 +122,40 @@ class MusicRepository(
 
     suspend fun lyric(track: Track, s: UserSettings): String = withContext(Dispatchers.IO) {
         when {
-            track.lyric.isNotBlank() -> track.lyric
-            track.source == MusicSource.NETEASE -> netease.lyric(track.id.removePrefix("netease_"), s.neteaseCookie)
-            else -> runCatching {
-                val hit = netease.search("${cleanTitle(track.title)} ${track.artist}".trim(), s.neteaseCookie)
-                    .firstOrNull()
-                if (hit == null) { AppLog.d("Lyric", "按曲名未匹配到歌词：${track.title}"); return@runCatching "" }
-                AppLog.i("Lyric", "按曲名匹配「${track.title}」→「${hit.title}」(${hit.artist})")
-                netease.lyric(hit.id.removePrefix("netease_"), s.neteaseCookie)
-            }.getOrDefault("")
+            track.lyric.isNotBlank() -> return@withContext track.lyric
+            // 网易云自家曲目按 id 精确取词，不会错配。
+            track.source == MusicSource.NETEASE ->
+                return@withContext netease.lyric(track.id.removePrefix("netease_"), s.neteaseCookie)
         }
+        // 非网易云曲目：先抽真歌名，再对搜索结果逐条打分，绝不用 firstOrNull 硬塞。
+        val qs = com.novabeat.music.data.lyrics.LyricMatcher.queries(track.title, track.artist)
+        if (qs.isEmpty()) {
+            AppLog.i("Lyric", "无法从标题抽出歌名，放弃在线补词：${track.title}")
+            return@withContext ""
+        }
+        AppLog.i("Lyric", "补词检索「${track.title}」→ ${qs.size} 条候选：${qs.joinToString(" / ") { it.search }}")
+        val scored = mutableListOf<Pair<Track, Double>>()
+        withTimeoutOrNull(6_000) {
+            coroutineScope {
+                qs.map { q -> async {
+                    runCatching { netease.search(q.search, s.neteaseCookie) }.getOrDefault(emptyList())
+                        .map { c -> c to com.novabeat.music.data.lyrics.LyricMatcher.score(q.target, c.title, track.artist, c.artist) }
+                } }.awaitAll().forEach { scored.addAll(it) }
+            }
+        }
+        val best = scored.maxByOrNull { it.second }
+        if (best == null) {
+            AppLog.i("Lyric", "补词无搜索结果，放弃：「${track.title}」")
+            return@withContext ""
+        }
+        val (hit, score) = best
+        AppLog.i("Lyric", "补词最高分 ${"%.2f".format(score)}：「${track.title}」→「${hit.title}」(${hit.artist})")
+        if (score < com.novabeat.music.data.lyrics.LyricMatcher.ACCEPT) {
+            // 宁可空歌词，也不显示一首不相干歌的 LRC。
+            AppLog.w("Lyric", "拒绝低分匹配（${"%.2f".format(score)} < ${com.novabeat.music.data.lyrics.LyricMatcher.ACCEPT}），不显示错歌词")
+            return@withContext ""
+        }
+        runCatching { netease.lyric(hit.id.removePrefix("netease_"), s.neteaseCookie) }.getOrDefault("")
     }
 
     /** 只把音频后缀或 audio 类 MIME 计入结果；SAF 目录里常有封面与 nfo，不能混进曲库。 */

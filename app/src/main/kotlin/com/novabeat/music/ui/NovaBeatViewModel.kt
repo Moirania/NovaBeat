@@ -1259,10 +1259,23 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                     "丢弃过期歌词：${track.title} gen=$gen 当前=$lyricGeneration")
                 return@launch
             }
+            var lyricSource = "手动标注"
             val text = if (manual.isNotBlank()) manual
-            else withTimeoutOrNull(8_000) {
-                runCatching { music.lyric(track, s) }.getOrDefault("")
-            }.orEmpty()
+            else {
+                // 插件曲目按原始 musicItem 调 getLyric 精确取词，比按曲名猜更可靠。
+                val pluginText = if (track.source == MusicSource.MUSICFREE)
+                    withTimeoutOrNull(4_000) { runCatching { mfApi.lyric(track) }.getOrDefault("") }.orEmpty()
+                else ""
+                if (pluginText.isNotBlank()) {
+                    lyricSource = "插件精确"
+                    pluginText
+                } else {
+                    lyricSource = "在线匹配"
+                    withTimeoutOrNull(8_000) {
+                        runCatching { music.lyric(track, s) }.getOrDefault("")
+                    }.orEmpty()
+                }
+            }
             // 关键：网络请求期间用户可能已经切歌，返回后必须再比一次代次。
             if (gen != lyricGeneration || currentTrack?.id != track.id) {
                 AppLog.d(AppLog.Tag.PLAYBACK,
@@ -1271,7 +1284,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             }
             lyrics = text
             AppLog.i(AppLog.Tag.PLAYBACK,
-                "歌词就位 ${track.title} 来源=${if (manual.isNotBlank()) "手动标注" else "在线"} 字数=${text.length}")
+                "歌词就位 ${track.title} 来源=$lyricSource 字数=${text.length}" +
+                    if (text.isBlank()) "（无歌词：拒绝错配或接口无词）" else "")
         }
     }
 
