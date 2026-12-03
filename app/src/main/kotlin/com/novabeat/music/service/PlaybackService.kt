@@ -119,7 +119,7 @@ class PlaybackService : Service() {
         if (::player.isInitialized) player.setVideoSurfaceView(sv)
     }
     fun clearVideoSurface() {
-        if (::player.isInitialized) player.clearVideoSurfaceView()
+        if (::player.isInitialized) player.clearVideoSurface()
     }
 
     override fun onCreate() {

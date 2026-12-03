@@ -92,6 +92,7 @@ import com.novabeat.music.core.model.LyricAnimation
 import com.novabeat.music.data.settings.LyricLayout
 import com.novabeat.music.core.model.MusicSource
 import com.novabeat.music.data.settings.UserSettings
+import com.novabeat.music.ui.components.WrapRow
 import com.novabeat.music.core.log.AppLog
 import com.novabeat.music.ui.MfTestState
 import com.novabeat.music.ui.NovaBeatViewModel
@@ -757,7 +758,7 @@ fun SettingsSheet(
                 item { SettingToggle("混入本地文件夹曲目", "把媒体库文件夹里的本地歌曲也放进推荐池",
                     s.customPoolLocal) { vm.setCustomPoolLocal(it) } }
                 item {
-                    Row(verticalArrangement = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("已钉入的本机曲目：${runCatching {
                             org.json.JSONArray(s.customPoolTracksJson).length()
                         }.getOrDefault(0)} 首", style = MaterialTheme.typography.bodySmall,

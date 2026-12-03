@@ -28,11 +28,16 @@ org.brotli:dec 0.1.2（上游同样使用）。
 
 ## YouTube Music：完整链路逐文件移植（20261203.1 重构建）
 
-上游 YouTube Music 音源共 113 个 Kotlin 文件、约 1.07 MB，跨 6 个模块。本次按**符号级
-依赖闭包**逐文件移植了其中 **86 个源码文件**（约 0.8 MB），保留上游原始包名与实现，
-未改写协议逻辑，仅由兼容层提供 3 个环境符号（`BuildConfig`、`DynamicProxySelector`、
-`NetworkDns`）。排除的是 Compose UI、ViewModel、播放运行时与 Hilt 装配层——它们不属于
-音源链路，且依赖上游 `R`、`AppContainer`、`PlayerManager`，无法在单模块工程编译。
+上游 YouTube Music 音源共 113 个 Kotlin 文件、约 1.07 MB，跨 6 个模块。本次按**符号级依赖闭包**逐文件移植了其中 **113 个源码文件**（约 0.76 MB，含 common /
+network / model / platform 四个上游模块），保留上游原始包名与实现，未改写协议逻辑，仅由
+兼容层提供 3 个环境符号（`BuildConfig`、`DynamicProxySelector`、`NetworkDns`）。排除的是
+Compose UI、ViewModel、播放运行时与 Hilt 装配层，以及 `LanguageManager`（依赖 `R`）、
+拼音排序（依赖 pinyin4j）、`YouTubeSongIdentity` / `YouTubeMusicPlaylistCacheRepository`
+（依赖 `SongItem` 与 Room）——它们不属于音源链路，在单模块工程无法编译。
+
+对齐上游构建环境：OkHttp 4.12.0 → **5.4.0**（`Response.body` 非空语义）、新增
+`kotlinx-serialization-json 1.8.1` 与 Kotlin 2.2.10 序列化插件（上游
+`YouTubeBootstrapStore` / `YouTubeNewPipeFallbackStore` 用它做缓存持久化）。
 
 移植范围含用户点名的完整链路：
 
