@@ -22,3 +22,20 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 -keep class com.novabeat.music.data.remote.LxScriptSource { *; }
+
+
+# ---- NeriPlayer 完整 YouTube Music 链路（NewPipeExtractor / Rhino JS 引擎）----
+# Android 运行时不存在 java.beans.*，Rhino 的 JavaToJSONConverters 只是可选反射路径。
+-dontwarn java.beans.**
+-dontwarn javax.script.**
+-dontwarn org.mozilla.javascript.**
+# NewPipeExtractor 的服务列表与本地化在运行时按名称装配，保留类名与枚举。
+-keep class org.schabi.newpipe.extractor.** { *; }
+-keep class org.mozilla.javascript.** { *; }
+# NeriPlayer 的 kotlinx.serialization 缓存模型：保留 @Serializable 类与序列化器。
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.**
+-keepclassmembers class kotlinx.serialization.json.** { *** Companion; }
+-keepclasseswithmembers class moe.ouom.neriplayer.platform.youtube.api.bootstrap.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
