@@ -1,5 +1,7 @@
 package com.novabeat.music.ui.components
 
+import coil.request.ImageRequest
+
 import android.provider.Settings
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -102,16 +105,31 @@ fun SectionHeader(title: String, action: String? = null, onAction: () -> Unit = 
 }
 
 @Composable
-fun ExpressiveHero(title: String, subtitle: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun ExpressiveHero(title: String, subtitle: String, onClick: () -> Unit, modifier: Modifier = Modifier,
+                   coverUrl: String = "") {
     Box(
         modifier.fillMaxWidth().height(168.dp).clip(HeroShape)
             .background(Brush.linearGradient(listOf(
                 MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)))
             .clickable(role = Role.Button, onClick = onClick),
     ) {
-        Box(Modifier.size(180.dp).align(Alignment.BottomEnd).clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.18f)))
-        Column(Modifier.align(Alignment.BottomStart).padding(22.dp)) {
+        // 继续聆听卡片：有封面就显示真实封面，没有才退回纯装饰圆，不虚构图案。
+        if (coverUrl.isNotBlank()) {
+            Box(Modifier.size(160.dp).align(Alignment.CenterEnd).padding(end = 12.dp)
+                .clip(RoundedCornerShape(18.dp))) {
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current).data(coverUrl)
+                        .crossfade(true).build(),
+                    contentDescription = "当前歌曲封面",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        } else {
+            Box(Modifier.size(180.dp).align(Alignment.BottomEnd).clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.18f)))
+        }
+        Column(Modifier.align(Alignment.BottomStart).widthIn(max = 230.dp).padding(22.dp)) {
             Text(subtitle, style = MaterialTheme.typography.labelLargeEmphasized,
                 color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f), maxLines = 1)
             Text(title, style = MaterialTheme.typography.headlineMediumEmphasized,

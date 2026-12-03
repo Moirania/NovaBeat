@@ -1,7 +1,11 @@
 package com.novabeat.music.ui.screens
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.net.Uri
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -9,6 +13,7 @@ import android.provider.Settings
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,6 +37,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
@@ -133,6 +139,8 @@ fun SettingsSheet(
         }
     }
     var showAddSource by remember { mutableStateOf(false) }
+    var showPasteIndex by remember { mutableStateOf(false) }
+    var pasteIndex by remember { mutableStateOf("") }
     var newSourceName by remember { mutableStateOf("") }
     var newSourceUrl by remember { mutableStateOf("") }
     var newSourceReferer by remember { mutableStateOf("") }
@@ -394,6 +402,80 @@ fun SettingsSheet(
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         TextButton(onClick = { vm.removeCustomSource(src.id) }) { Text("移除") }
+                    }
+                }
+            }
+            item { GroupLabel("星光音源 · MusicFree 插件") }
+            item {
+                Text("导入公开订阅索引后，插件会同时提供搜索与播放直链；首页「为你推荐」"
+                    + "不用手动搜索，进 App 就自动出一批可播曲目。"
+                    + "应用只提供导入工具，不内置、不分发任何音源接口。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (vm.mfImport != SourceImportState.IDLE) {
+                item { SourceImportProgress(vm.mfImport) { vm.dismissSourceImportMf() } }
+            }
+            item {
+                OutlinedTextField(
+                    value = vm.mfSubUrl,
+                    onValueChange = { vm.updateMfSubUrl(it) },
+                    label = { Text("订阅索引地址") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { vm.importMfSubscription(vm.mfSubUrl) }) { Text("导入订阅", maxLines = 1) }
+                    TextButton(onClick = { vm.openMfAgreement() }) { Text("查看权属声明", maxLines = 1) }
+                }
+            }
+            item {
+                TextButton(onClick = { showPasteIndex = !showPasteIndex }) {
+                    Text(if (showPasteIndex) "收起手动粘贴" else "站点打不开？手动粘贴索引内容", maxLines = 1)
+                }
+            }
+            if (showPasteIndex) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = pasteIndex, onValueChange = { pasteIndex = it },
+                            label = { Text("plugins.json 内容") },
+                            minLines = 3, maxLines = 8,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Button(onClick = { vm.importMfIndexText(pasteIndex) }) { Text("解析并导入插件") }
+                        Text("索引里的脚本地址仍由本机直接下载；若站点有防盗链，可先只装能下载的插件。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            item {
+                Text("已安装 ${vm.mfPlugins.size} 个插件 · 搜索页可切到「插件」音源",
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            }
+            if (vm.mfPlugins.isEmpty()) {
+                item {
+                    Text("还没有插件。点「导入订阅」或在首次弹窗里同意权属声明即可自动安装。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                items(vm.mfPlugins, key = { it.id }) { p ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${p.name} ${p.version}".trim(),
+                                style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                            Text("动作：${p.methods.joinToString("、").ifBlank { "无" }}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
+                        Switch(checked = p.enabled,
+                            onCheckedChange = { vm.toggleMfPlugin(p.id, it) })
+                        TextButton(onClick = { vm.removeMfPlugin(p.id) }) { Text("移除") }
                     }
                 }
             }
@@ -735,61 +817,118 @@ fun VolumeDialog(vm: NovaBeatViewModel, onDismiss: () -> Unit) {
     )
 }
 
-/** 输出设备：列出真实设备，蓝牙跳转系统设置，扬声器走 AudioManager。 */
+/** 输出设备：真实蓝牙设备列表、权限、主动切换与系统设置入口。 */
+@SuppressLint("MissingPermission")
 @Composable
 fun OutputDialog(vm: NovaBeatViewModel, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val audio = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-    val devices = remember {
-        audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map {
-            val type = it.type
-            val label = when (type) {
-                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "内置扬声器"
-                AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "有线耳机"
-                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
-                AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET,
-                AudioDeviceInfo.TYPE_BLE_SPEAKER -> "蓝牙音频"
-                AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET -> "USB 音频"
-                AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_HDMI_ARC -> "HDMI 音频"
-                else -> "输出设备 ${it.productName}"
-            }
-            type to label
-        }.distinctBy { it.second }
+    val btPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) !=
+            PackageManager.PERMISSION_GRANTED
+    val btLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()) { }
+    var refresh by remember { mutableStateOf(0) }
+    val devices = remember(refresh) {
+        audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).distinctBy { it.type }
     }
+
+    fun deviceLabel(d: AudioDeviceInfo): String = when (d.type) {
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "内置扬声器"
+        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "听筒"
+        AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "有线耳机"
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "蓝牙 A2DP"
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "蓝牙 SCO"
+        AudioDeviceInfo.TYPE_BLE_HEADSET -> "BLE 耳机"
+        AudioDeviceInfo.TYPE_BLE_SPEAKER -> "BLE 音箱"
+        AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET -> "USB 音频"
+        AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_HDMI_ARC
+        else -> "输出设备 ${d.productName?.toString().orEmpty()}".trim()
+    }
+    fun isBluetooth(d: AudioDeviceInfo) = d.type in listOf(
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+        AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER,
+        AudioDeviceInfo.TYPE_BLE_BROADCAST)
+    fun name(d: AudioDeviceInfo): String =
+        if (isBluetooth(d) && !btPermission && d.productName != null)
+            "${deviceLabel(d)} · ${d.productName}"
+        else deviceLabel(d)
+
+    fun openBtSettings() {
+        runCatching {
+            context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        vm.notify("在系统蓝牙设置里连接设备后，音频会自动切过去")
+    }
+    fun switchTo(d: AudioDeviceInfo) {
+        val ok = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                audio.setCommunicationDevice(d)
+            } else {
+                // A2DP 由系统路由；低版本只能引导到系统设置，不做 SCO 通话质量强切。
+                false
+            }
+        }.getOrDefault(false)
+        if (ok) { vm.notify("已切到${deviceLabel(d)}"); refresh++ }
+        else { openBtSettings(); vm.notify("当前系统由蓝牙 A2DP 自动路由，也可在系统设置里切换") }
+    }
+    fun useSpeaker() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) audio.clearCommunicationDevice()
+            else {
+                @Suppress("DEPRECATION")
+                if (audio.isBluetoothScoOn) audio.stopBluetoothSco()
+                @Suppress("DEPRECATION")
+                audio.isSpeakerphoneOn = true
+            }
+        }
+        vm.notify("已切回内置扬声器"); refresh++
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("输出设备") },
         text = {
             Column {
-                if (devices.isEmpty()) Text("没有检测到输出设备。", style = MaterialTheme.typography.bodySmall)
-                devices.forEach { (type, label) ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .clickable(role = Role.Button) {
-                            when {
-                                label == "蓝牙音频" -> {
-                                    runCatching {
-                                        context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                    }
-                                    vm.notify("在系统蓝牙设置里连接设备后，音频会自动切过去")
+                if (btPermission) {
+                    Text("开启「附近的设备」权限后可显示蓝牙设备名称。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                            btLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                    }) { Text("授予蓝牙权限") }
+                }
+                if (devices.isEmpty()) {
+                    Text("没有检测到输出设备。", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    devices.forEach { d ->
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .clickable(role = Role.Button) {
+                                when {
+                                    isBluetooth(d) -> switchTo(d)
+                                    d.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> useSpeaker()
+                                    else -> vm.notify("${deviceLabel(d)} 由系统自动路由")
                                 }
-                                label == "内置扬声器" -> {
-                                    @Suppress("DEPRECATION")
-                                    if (!audio.isSpeakerphoneOn) audio.isSpeakerphoneOn = true
-                                    vm.notify("已切到内置扬声器")
-                                }
-                                else -> vm.notify("$label 由系统自动路由")
-                            }
-                            onDismiss()
-                        }, verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.VolumeUp, contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(12.dp))
-                        Text(label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                onDismiss()
+                            }, verticalAlignment = Alignment.CenterVertically) {
+                            Icon(if (isBluetooth(d)) Icons.Filled.Bluetooth else Icons.Filled.VolumeUp,
+                                contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(12.dp))
+                            Text(name(d), style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f), maxLines = 1)
+                            if (isBluetooth(d)) Text("蓝牙", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary)
+                        }
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Text("媒体输出由系统路由，应用只做展示与切换引导，不接管蓝牙连接。",
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { openBtSettings(); onDismiss() }) { Text("蓝牙设置") }
+                    TextButton(onClick = { useSpeaker(); onDismiss() }) { Text("切回扬声器") }
+                }
+                Text("蓝牙 A2DP 输出由系统路由；Android 12+ 可点列表里的设备主动切换。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -798,8 +937,6 @@ fun OutputDialog(vm: NovaBeatViewModel, onDismiss: () -> Unit) {
     )
 }
 
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QueueSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss) {

@@ -57,6 +57,7 @@ class MusicRepository(
                 MusicSource.BILIBILI -> bilibili.search(keyword, s.biliCookie)
                 MusicSource.BACKUP -> backup.search(keyword, s.backupPlatform, s.backupBase)
                 MusicSource.CUSTOM -> emptyList() // 由 ViewModel 用已导入的配置单独检索
+                MusicSource.MUSICFREE -> emptyList() // 由 ViewModel 走 MfPluginApi 检索
                 null -> {
                     val n = async { netease.search(keyword, s.neteaseCookie) }
                     val b = async { bilibili.search(keyword, s.biliCookie) }
@@ -79,6 +80,7 @@ class MusicRepository(
             )
             MusicSource.LOCAL -> listOf(track.url)
             MusicSource.CUSTOM -> emptyList() // 由 ViewModel 传入配置后调用 resolveCustom
+            MusicSource.MUSICFREE -> emptyList() // 由 ViewModel 走 MfPluginApi 取流
         }.map { Http.playable(it) }.filter { it.isNotBlank() }
     }
 
@@ -227,7 +229,9 @@ class MusicRepository(
                     out += Track(
                         id = "local_$id",
                         title = str(MediaStore.Audio.Media.TITLE).ifBlank { "未知曲目" },
-                        artist = str(MediaStore.Audio.Media.ARTIST).ifBlank { "未知艺人" },
+                        artist = str(MediaStore.Audio.Media.ARTIST).let {
+                            if (it.isBlank() || it.equals("<unknown>", true) || it.equals("unknown", true)) "未知艺人" else it
+                        },
                         album = str(MediaStore.Audio.Media.ALBUM),
                         coverUrl = cover,
                         url = ContentUris.withAppendedId(uri, id).toString(),

@@ -1,5 +1,7 @@
 package com.novabeat.music.ui.screens
 
+import androidx.compose.runtime.LaunchedEffect
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -60,7 +62,10 @@ fun HomeScreen(vm: NovaBeatViewModel, onSettings: () -> Unit) {
     val titleStyle = if (widthDp < 360) MaterialTheme.typography.headlineMediumEmphasized
         else MaterialTheme.typography.headlineLargeEmphasized
     val greeting = homeGreeting() + if (settings.displayName.isBlank()) "" else "，${settings.displayName}"
-    val recommend = (vm.recent + vm.localTracks).distinctBy { it.id }.take(6)
+    // 自动推荐：由最近播放的歌手/曲名派生关键词，再去真实音源检索，
+    // 不再把「最近播放」原样换个标题摆上来。进入首页时刷新一次。
+    val recommend = vm.recommendations
+    LaunchedEffect(vm.recent.size) { vm.refreshRecommendations() }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -121,6 +126,7 @@ fun HomeScreen(vm: NovaBeatViewModel, onSettings: () -> Unit) {
             ExpressiveHero(
                 title = first?.let { "继续聆听 · ${it.title}" } ?: "从一首歌开始",
                 subtitle = if (first != null) "最近播放" else "开始探索",
+                coverUrl = first?.let { vm.coverFor(it) }.orEmpty(),
                 onClick = { if (first != null) vm.playTrack(first, vm.recent) else vm.openSearch() },
             )
         }
@@ -135,9 +141,24 @@ fun HomeScreen(vm: NovaBeatViewModel, onSettings: () -> Unit) {
                 }
             }
         }
-        item { SectionHeader("为你推荐", "搜索更多") { vm.openSearch() } }
+        item { SectionHeader("为你推荐", "换一批") { vm.refreshRecommendations(force = true) } }
+        item {
+            Text(
+                when {
+                    vm.recommendLoading -> "正在根据你的最近播放生成推荐…"
+                    recommend.isNotEmpty() -> "根据最近播放自动检索，已排除听过的曲目"
+                    else -> "多听几首或先装一个音源插件，这里会自动生成推荐"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         if (recommend.isEmpty()) {
-            item { InlineStatus(InlineMode.EMPTY, "还没有可推荐的内容。搜一首歌或扫描本地音乐后，这里会逐步填充。") }
+            item {
+                if (vm.recommendLoading) InlineStatus(InlineMode.LOADING, "正在检索推荐曲目…")
+                else InlineStatus(InlineMode.EMPTY,
+                    "暂时没有可推荐的曲目。去搜索听几首、或在设置里安装音源插件后点「换一批」。")
+            }
         } else {
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

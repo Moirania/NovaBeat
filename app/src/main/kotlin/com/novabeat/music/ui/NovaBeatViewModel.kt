@@ -39,6 +39,10 @@ import com.novabeat.music.data.remote.JsConfigParser
 import com.novabeat.music.data.remote.LxScriptHost
 import com.novabeat.music.data.remote.LxScriptSource
 import com.novabeat.music.data.remote.LxSourceStore
+import com.novabeat.music.data.remote.MfPlugin
+import com.novabeat.music.data.remote.MfPluginApi
+import com.novabeat.music.data.remote.MfPluginHost
+import com.novabeat.music.data.remote.MfPluginStore
 import com.novabeat.music.data.settings.LyricLayout
 import com.novabeat.music.data.settings.UserSettings
 import com.novabeat.music.di.AppGraph
@@ -72,6 +76,9 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     private val downloadManager = graph.downloads
     private val lxStore = LxSourceStore(app)
     private val lxHost by lazy { LxScriptHost.get(app) }
+    private val mfStore = MfPluginStore(app)
+    private val mfHost by lazy { MfPluginHost.get(app) }
+    private val mfApi by lazy { MfPluginApi(mfHost, mfStore) }
 
     private var service: PlaybackService? = null
     private var bound = false
@@ -121,6 +128,18 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     /** 用户导入的 LX / 洛雪音源脚本。 */
     var lxSources by mutableStateOf<List<LxScriptSource>>(emptyList()); private set
     var lxConfig by mutableStateOf(LxSourceStore.Config()); private set
+    /** MusicFree 插件：与 LX 脚本是两套协议，互不覆盖。 */
+    var mfPlugins by mutableStateOf<List<MfPlugin>>(emptyList()); private set
+    var mfImport by mutableStateOf(SourceImportState.IDLE); private set
+    var showMfAgreement by mutableStateOf(false); private set
+    var mfSubUrl by mutableStateOf(MfPluginStore.SUBSCRIPTION_URL); private set
+    fun dismissSourceImportMf() { mfImport = SourceImportState.IDLE }
+    fun updateMfSubUrl(v: String) { mfSubUrl = v }
+    /** 冷启动自动推荐：进入首页就有一批带直链、点开即播的曲目，不需要手动搜索。 */
+    var recommendations by mutableStateOf<List<Track>>(emptyList()); private set
+    var recommendLoading by mutableStateOf(false); private set
+    private var recWordIndex = 0
+    private var recJob: kotlinx.coroutines.Job? = null
     var volume by mutableStateOf(1.0f); private set
     var backupPlatform by mutableStateOf("qq"); private set
 
@@ -186,10 +205,189 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                     android.util.Log.w("NovaBeat", "LX 脚本初始化失败", e)
                 }
             }
+            mfPlugins = mfStore.all()
+            // 首次打开提示导入音源；已接受过声明则直接生成推荐。
+            showMfAgreement = !mfStore.agreementAccepted()
+            refreshRecommendations()
         }
         val intent = Intent(app, PlaybackService::class.java)
         app.startService(intent)
         app.bindService(intent, connection, android.content.Context.BIND_AUTO_CREATE)
+    }
+
+    private fun playableDirect(t: Track): Boolean = t.url.startsWith("http") ||
+        t.url.startsWith("content://") || t.url.startsWith("file://")
+
+    /**
+     * 冷启动自动推荐：不用用户先搜索，进入首页就在后台拉一批「已拿到直链」的曲目。
+     * 优先级：本机可播（下载/本地/收藏）→ 已装插件的默认发现词自动检索并预先取流。
+     * 展示出来的每一首 url 都非空，点一下直接走 direct 分支出声，不出现「搜得到听不了」。
+     */
+    fun refreshRecommendations(force: Boolean = false) {
+        recJob?.cancel()
+        recJob = viewModelScope.launch {
+            recommendLoading = true
+            if (force) recWordIndex++
+            try {
+                val heard = recent.map { it.id }.toHashSet()
+                val own = (downloadedTracks + localTracks + favorites + recent)
+                    .filter { playableDirect(it) }
+                    .distinctBy { it.id }
+                val hasSearchPlugin = mfPlugins.any { it.enabled && "search" in it.methods }
+                val word = MfPluginApi.DISCOVER_WORDS[recWordIndex % MfPluginApi.DISCOVER_WORDS.size]
+                // 不用用户先搜索：进首页就自动检索，再把直链预先取好，
+                // 推荐位上每首都带可播 url，点一下直接出声。
+                val found = if (hasSearchPlugin) withTimeoutOrNull(13_000) {
+                    runCatching { mfApi.search(word) }.getOrDefault(emptyList())
+                }.orEmpty() else withTimeoutOrNull(10_000) {
+                    runCatching { music.search(null, word, settingsStore.settings.first()) }
+                        .getOrDefault(emptyList())
+                }.orEmpty()
+                val auto = coroutineScope {
+                    found.take(16).map { t ->
+                        async {
+                            when {
+                                playableDirect(t) -> t
+                                t.source == MusicSource.MUSICFREE ->
+                                    runCatching { mfApi.preResolve(t) }.getOrDefault(t)
+                                else -> {
+                                    val st = settingsStore.settings.first()
+                                    val u = withTimeoutOrNull(6_000) {
+                                        runCatching { music.resolveUrls(t, st) }.getOrDefault(emptyList())
+                                            .ifEmpty {
+                                                runCatching { music.resolveByQuery(t.title, t.artist, st) }
+                                                    .getOrDefault(emptyList())
+                                            }
+                                    }.orEmpty().firstOrNull().orEmpty()
+                                    if (u.isNotBlank()) t.copy(url = u) else t
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }.filter { playableDirect(it) }
+                val pool = (auto + own).distinctBy { it.id }
+                val fresh = pool.filter { it.id !in heard }
+                val base = fresh.ifEmpty { pool }
+                recommendations = base.shuffled(Random(recWordIndex * 31 + 7)).take(8)
+            } finally {
+                recommendLoading = false
+            }
+        }
+    }
+
+    // ---- MusicFree 插件订阅 ----
+    fun openMfAgreement() { showMfAgreement = true }
+    fun closeMfAgreement() { showMfAgreement = false }
+
+    /** 用户点「同意并导入」：接受权属声明，然后按订阅索引逐个下载并装载插件。 */
+    fun acceptMfAgreementAndImport(url: String = mfSubUrl) = viewModelScope.launch {
+        withContext(Dispatchers.IO) { mfStore.setAgreement(true) }
+        showMfAgreement = false
+        importMfSubscription(url)
+    }
+
+    fun importMfSubscription(urlRaw: String) = viewModelScope.launch {
+        val url = urlRaw.trim()
+            .replace("\s+".toRegex(), "")   // 用户要求的：清理复制时带进来的空格/换行
+        if (!url.startsWith("http")) {
+            mfImport = SourceImportState.done(false, "订阅地址要是完整的 http(s) 链接，且不要带空格或换行")
+            return@launch
+        }
+        mfImport = SourceImportState.running(0.06f, "拉取订阅索引")
+        val raw = withContext(Dispatchers.IO) {
+            runCatching { Http.get(url) }.getOrDefault("")
+        }
+        if (raw.isBlank()) {
+            mfImport = SourceImportState.done(false,
+                "索引拉取失败：检查网络，或稍后重试；也能改用「手动粘贴索引内容」")
+            return@launch
+        }
+        val sub = MfPluginStore.parseSubscription(raw)
+        if (sub.entries.isEmpty()) {
+            mfImport = SourceImportState.done(false, "索引里没有可用插件，或不是 MusicFree plugins.json 格式")
+            return@launch
+        }
+        var installed = 0
+        var failed = 0
+        sub.entries.forEachIndexed { i, e ->
+            val p = 0.12f + 0.8f * i / sub.entries.size
+            mfImport = SourceImportState.running(p, "下载插件 ${i + 1}/${sub.entries.size} · ${e.name}")
+            val script = withContext(Dispatchers.IO) {
+                runCatching { Http.get(e.url) }.getOrDefault("")
+            }
+            if (script.isBlank()) { failed++; return@forEachIndexed }
+            val id = "mf_" + java.util.Locale.getDefault().toString() + "_" +
+                Integer.toHexString((e.name + e.url).hashCode())
+            val meta = runCatching { mfHost.load(id, script) }.getOrNull()?.getOrNull()
+            if (meta == null) { failed++; return@forEachIndexed }
+            val m = runCatching { JSONObject(meta) }.getOrDefault(JSONObject())
+            val methods = runCatching {
+                val a = m.optJSONArray("methods") ?: org.json.JSONArray()
+                (0 until a.length()).map { a.optString(it) }
+            }.getOrDefault(emptyList())
+            val plugin = MfPlugin(
+                id = id, name = m.optString("platform").ifBlank { e.name },
+                version = e.version, url = e.url,
+                platform = m.optString("platform"), methods = methods,
+                author = m.optString("author"), description = m.optString("description"),
+            )
+            withContext(Dispatchers.IO) { mfStore.save(plugin, script) }
+            installed++
+        }
+        mfPlugins = withContext(Dispatchers.IO) { mfStore.all() }
+        mfImport = SourceImportState.done(installed > 0,
+            "已安装 $installed 个插件" + (if (failed > 0) "，$failed 个下载或装载失败（可能受站点防盗链限制）" else ""))
+        refreshRecommendations(force = true)
+    }
+
+    /** 站点防盗链拉不到时，允许用户把 plugins.json 内容直接粘进来。 */
+    fun importMfIndexText(raw: String) = viewModelScope.launch {
+        val sub = MfPluginStore.parseSubscription(raw)
+        if (sub.entries.isEmpty()) {
+            mfImport = SourceImportState.done(false, "内容不是有效的 plugins.json 索引")
+            return@launch
+        }
+        val tmp = withContext(Dispatchers.IO) {
+            java.io.File.createTempFile("mf_index", ".json", getApplication<Application>().cacheDir)
+                .apply { writeText(raw, Charsets.UTF_8) }
+        }
+        // 复用同一套下载流程：把内容写成本地索引文件再逐条下载脚本。
+        mfImport = SourceImportState.running(0.06f, "解析索引")
+        var installed = 0; var failed = 0
+        sub.entries.forEachIndexed { i, e ->
+            mfImport = SourceImportState.running(0.12f + 0.8f * i / sub.entries.size,
+                "下载插件 ${i + 1}/${sub.entries.size} · ${e.name}")
+            val script = withContext(Dispatchers.IO) { runCatching { Http.get(e.url) }.getOrDefault("") }
+            if (script.isBlank()) { failed++; return@forEachIndexed }
+            val id = "mf_" + Integer.toHexString((e.name + e.url).hashCode())
+            val meta = runCatching { mfHost.load(id, script) }.getOrNull()?.getOrNull() ?: run {
+                failed++; return@forEachIndexed
+            }
+            val m = runCatching { JSONObject(meta) }.getOrDefault(JSONObject())
+            val a = m.optJSONArray("methods") ?: org.json.JSONArray()
+            val methods = (0 until a.length()).map { a.optString(it) }
+            withContext(Dispatchers.IO) {
+                mfStore.save(MfPlugin(id, m.optString("platform").ifBlank { e.name }, e.version,
+                    e.url, m.optString("platform"), methods), script)
+            }
+            installed++
+        }
+        runCatching { tmp.delete() }
+        mfPlugins = withContext(Dispatchers.IO) { mfStore.all() }
+        mfImport = SourceImportState.done(installed > 0,
+            "已安装 $installed 个插件" + (if (failed > 0) "，$failed 个失败" else ""))
+        refreshRecommendations(force = true)
+    }
+
+    fun toggleMfPlugin(id: String, enabled: Boolean) = viewModelScope.launch {
+        withContext(Dispatchers.IO) { mfStore.setEnabled(id, enabled) }
+        mfPlugins = withContext(Dispatchers.IO) { mfStore.all() }
+        refreshRecommendations(force = true)
+    }
+    fun removeMfPlugin(id: String) = viewModelScope.launch {
+        withContext(Dispatchers.IO) { mfStore.remove(id) }
+        mfPlugins = withContext(Dispatchers.IO) { mfStore.all() }
+        refreshRecommendations(force = true)
     }
 
     private suspend fun refreshLibrary() {
@@ -243,6 +441,9 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     fun openLyricActions(text: String) { lyricActionText = text; showLyricActions = true }
     fun closeLyricActions() { showLyricActions = false }
     /** 当前封面的有效地址：用户导入 > 在线/本地原始封面；隐藏封面时返回空。 */
+    /** 给 UI 用的便捷入口：沿用当前「隐藏封面」设置与用户导入的封面覆盖。 */
+    fun coverFor(track: Track?): String = effectiveCover(track, _settings.value.hideCover)
+
     fun effectiveCover(track: Track?, hide: Boolean): String {
         if (track == null || hide) return ""
         return coverOverrides[track.id]?.takeIf { it.isNotBlank() } ?: track.coverUrl
@@ -594,15 +795,42 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 val results = when (searchTarget) {
                     SearchTarget.PODCAST, SearchTarget.HOST -> emptyList()
                     else -> when (selectedSource) {
-                        MusicSource.CUSTOM -> music.searchCustom(customSources, k)
-                        null -> (music.search(null, k, s) + music.searchCustom(customSources, k))
+                        // 只导入了 LX 脚本时，customSources 为空：脚本只补直链、不提供搜索，
+                        // 所以用内置音源检索，播放时再由脚本 musicUrl 参与取流。
+                        MusicSource.CUSTOM -> {
+                            val declared = music.searchCustom(customSources, k)
+                            val plugin = runCatching { mfApi.search(k) }.getOrDefault(emptyList())
+                            val builtIn = if (declared.isEmpty() && plugin.isEmpty())
+                                runCatching { music.search(null, k, s) }.getOrDefault(emptyList())
+                            else emptyList()
+                            (declared + plugin + builtIn).distinctBy { it.id }
+                        }
+                        MusicSource.MUSICFREE -> runCatching { mfApi.search(k) }.getOrDefault(emptyList())
+                        null -> (music.search(null, k, s) + music.searchCustom(customSources, k)
+                            + runCatching { mfApi.search(k) }.getOrDefault(emptyList()))
                             .distinctBy { it.id }
                         else -> music.search(selectedSource, k, s)
                     }
                 }
+                if (results.isEmpty() && selectedSource == MusicSource.MUSICFREE && mfPlugins.isEmpty()) {
+                    snack = "还没有安装音源插件：到设置里导入订阅索引后即可检索"
+                }
                 searchResults = results
                 if (results.isEmpty()) snack = "没有搜到内容，检查网络、换个关键词或切换音源"
-                else enrichCovers(k, results, s)
+                else {
+                    enrichCovers(k, results, s)
+                    // 插件结果后台预取真实直链：列表里点开即播，避免「搜得到听不了」。
+                    val need = results.filter {
+                        it.source == MusicSource.MUSICFREE && !playableDirect(it)
+                    }.take(10)
+                    if (need.isNotEmpty()) viewModelScope.launch {
+                        val pre = coroutineScope {
+                            need.map { t -> async { runCatching { mfApi.preResolve(t) }.getOrDefault(t) } }.awaitAll()
+                        }
+                        val byId = pre.associateBy { it.id }
+                        searchResults = searchResults.map { byId[it.id] ?: it }
+                    }
+                }
             } finally { searching = false }
         }
     }
@@ -657,16 +885,20 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             val urls = withTimeoutOrNull(7_000) {
                 runCatching { music.resolveByQuery(track.title, track.artist, st) }.getOrDefault(emptyList())
             }.orEmpty()
-            if (urls.isEmpty()) {
+            val pluginUrls = if (urls.isEmpty())
+                runCatching { mfApi.resolve(track) }.getOrDefault(emptyList()) else emptyList()
+            val finalUrls = urls.ifEmpty { pluginUrls }
+            // 坏链不再留缓存，避免同一首歌反复命中同一条失效地址。
+            resolvedCache.remove(track.id)
+            if (finalUrls.isEmpty()) {
                 snack = "$message（已自动换源，仍无可播链接；版权受限内容建议换音源）"
                 return@launch
             }
-            resolvedCache[track.id] = urls
-            snack = "这条链接不可用，已自动切换音源重试"
+            resolvedCache[track.id] = finalUrls
             playOrPending(
                 PlayItem(track.id, track.title, track.artist,
                     effectiveCover(track, settingsStore.settings.first().hideCover), track.durationMs, false),
-                urls,
+                finalUrls,
             )
         }
     }
@@ -683,6 +915,20 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             val cached = resolvedCache[track.id]
             if (direct != null || cached != null) {
                 startPlayback(track, direct?.let { listOf(it) } ?: cached!!)
+                return@launch
+            }
+            if (track.source == MusicSource.MUSICFREE) {
+                resolving = true; resolvingId = track.id
+                val mf = withTimeoutOrNull(9_000) {
+                    runCatching { mfApi.resolve(track) }.getOrDefault(emptyList())
+                }.orEmpty()
+                resolving = false; resolvingId = null
+                if (mf.isEmpty()) {
+                    snack = "插件没有返回播放地址：该曲目可能受平台规则限制，换个插件或音源试试"
+                    return@launch
+                }
+                resolvedCache[track.id] = mf
+                startPlayback(track, mf)
                 return@launch
             }
             if (track.source == MusicSource.CUSTOM) {
@@ -706,13 +952,14 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 val a = async { runCatching { music.resolveUrls(track, s) }.getOrDefault(emptyList()) }
                 val b = async { runCatching { music.resolveByQuery(track.title, track.artist, s) }.getOrDefault(emptyList()) }
                 val c = async { runCatching { scriptResolve(track) }.getOrDefault(emptyList()) }
+                val d = async { runCatching { mfApi.resolve(track) }.getOrDefault(emptyList()) }
                 try {
-                    val first = select<List<String>> { a.onAwait { it }; b.onAwait { it }; c.onAwait { it } }
+                    val first = select<List<String>> { a.onAwait { it }; b.onAwait { it }; c.onAwait { it }; d.onAwait { it } }
                     if (first.isNotEmpty()) first
-                    else listOf(a, b, c)
-                        .map { d -> runCatching { d.await() }.getOrDefault(emptyList()) }
+                    else listOf(a, b, c, d)
+                        .map { x -> runCatching { x.await() }.getOrDefault(emptyList()) }
                         .firstOrNull { it.isNotEmpty() } ?: emptyList()
-                } finally { a.cancel(); b.cancel(); c.cancel() }
+                } finally { a.cancel(); b.cancel(); c.cancel(); d.cancel() }
             }.orEmpty()
             resolving = false; resolvingId = null
             if (urls.isEmpty()) {

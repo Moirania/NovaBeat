@@ -8,6 +8,8 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -17,6 +19,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,6 +62,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.novabeat.music.core.model.Destination
+import com.novabeat.music.data.remote.MfPluginStore
 import com.novabeat.music.ui.components.MiniPlayer
 import com.novabeat.music.ui.screens.AddFeedDialog
 import com.novabeat.music.ui.screens.LyricEditorDialog
@@ -192,6 +197,8 @@ fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
             if (vm.showVolume) VolumeDialog(vm) { vm.closeVolume() }
             if (vm.showOutput) OutputDialog(vm) { vm.closeOutput() }
             if (vm.showLyricEditor) LyricEditorDialog(vm) { vm.closeLyricEditor() }
+            // 首次打开提示导入音源：先展示权属声明，同意后才拉取订阅索引。
+            if (vm.showMfAgreement) MfAgreementDialog(vm)
             if (vm.showExitConfirm) {
                 AlertDialog(
                     onDismissRequest = { vm.closeExitConfirm() },
@@ -313,4 +320,32 @@ private fun android.content.Context.findActivity(): Activity? {
         c = c.baseContext
     }
     return null
+}
+
+
+/** 首次启动的权属声明：未同意前不拉取、不安装任何第三方音源。 */
+@Composable
+private fun MfAgreementDialog(vm: NovaBeatViewModel) {
+    AlertDialog(
+        onDismissRequest = { vm.closeMfAgreement() },
+        title = { Text("导入音源") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("音源链接（复制后粘贴到设置里的订阅地址）：",
+                    style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(6.dp))
+                Text(MfPluginStore.SUBSCRIPTION_URL,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(12.dp))
+                Text(MfPluginStore.AGREEMENT, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            Button(onClick = { vm.acceptMfAgreementAndImport() }) { Text("同意并导入") }
+        },
+        dismissButton = {
+            TextButton(onClick = { vm.closeMfAgreement() }) { Text("暂不导入") }
+        },
+    )
 }
