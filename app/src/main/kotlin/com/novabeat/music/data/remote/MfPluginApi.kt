@@ -3,6 +3,7 @@ package com.novabeat.music.data.remote
 import com.novabeat.music.core.model.MusicSource
 import com.novabeat.music.core.model.Track
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers

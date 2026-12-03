@@ -287,8 +287,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun importMfSubscription(urlRaw: String) = viewModelScope.launch {
-        val url = urlRaw.trim()
-            .replace("\s+".toRegex(), "")   // 用户要求的：清理复制时带进来的空格/换行
+        val url = urlRaw.filter { !it.isWhitespace() }   // 清理复制时带进来的空格与换行
         if (!url.startsWith("http")) {
             mfImport = SourceImportState.done(false, "订阅地址要是完整的 http(s) 链接，且不要带空格或换行")
             return@launch

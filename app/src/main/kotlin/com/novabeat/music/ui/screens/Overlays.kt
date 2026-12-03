@@ -842,7 +842,7 @@ fun OutputDialog(vm: NovaBeatViewModel, onDismiss: () -> Unit) {
         AudioDeviceInfo.TYPE_BLE_HEADSET -> "BLE 耳机"
         AudioDeviceInfo.TYPE_BLE_SPEAKER -> "BLE 音箱"
         AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET -> "USB 音频"
-        AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_HDMI_ARC
+        AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_HDMI_ARC -> "HDMI 音频"
         else -> "输出设备 ${d.productName?.toString().orEmpty()}".trim()
     }
     fun isBluetooth(d: AudioDeviceInfo) = d.type in listOf(
@@ -937,6 +937,7 @@ fun OutputDialog(vm: NovaBeatViewModel, onDismiss: () -> Unit) {
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QueueSheet(vm: NovaBeatViewModel, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
