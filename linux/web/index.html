@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NovaBeat Linux</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app">
+
+  <header class="topbar">
+    <div class="brand"><span class="logo">♪</span>
+      <div><div class="brand-name">NovaBeat <span class="tag">Linux</span></div>
+      <div class="brand-sub" id="ver">加载中…</div></div>
+    </div>
+    <div class="searchbox">
+      <span class="ic">⌕</span>
+      <input id="q" type="search" placeholder="歌曲、艺人、BV 号、收藏夹链接…" autocomplete="off">
+      <button id="go" class="btn-primary">搜索</button>
+    </div>
+    <button id="settingsBtn" class="icon-btn" title="设置" aria-label="设置">⚙</button>
+  </header>
+
+  <div class="chips" id="sourceChips"></div>
+
+  <main class="layout">
+    <section class="list-pane">
+      <div class="pane-head">
+        <h2 id="listTitle">本地音乐</h2>
+        <div class="pane-actions">
+          <button id="bvBtn" class="text-btn">BV / 收藏夹导入</button>
+          <button id="refreshBtn" class="text-btn">刷新本地</button>
+        </div>
+      </div>
+      <div id="status" class="status"></div>
+      <div id="tracks" class="tracks"></div>
+    </section>
+
+    <section class="player-pane">
+      <div id="videoWrap" class="video-wrap hidden">
+        <button id="videoBack" class="video-back" aria-label="返回">← 返回</button>
+        <video id="video" controls playsinline></video>
+        <div class="video-tools">
+          <button id="fitBtn" class="chip-btn">自适应（不拉伸）</button>
+          <span class="hint" id="videoState"></span>
+        </div>
+      </div>
+
+      <div id="nowArt" class="art"><span>♪</span></div>
+      <div id="nowTitle" class="now-title">还没有播放歌曲</div>
+      <div id="nowArtist" class="now-artist">去左边点一首，或搜索点开即播</div>
+
+      <div id="lyricBox" class="lyric-box">
+        <div class="lyric-empty">歌词会显示在这里 · 支持 LRC 导入与自动清洗</div>
+      </div>
+
+      <div class="controls">
+        <div class="seek-row">
+          <span id="tCur">00:00</span>
+          <input id="seek" type="range" min="0" max="1000" value="0">
+          <span id="tDur">00:00</span>
+        </div>
+        <div class="btn-row">
+          <button id="prevBtn" class="icon-btn" title="上一首">⏮</button>
+          <button id="playBtn" class="play-btn" title="播放/暂停">▶</button>
+          <button id="nextBtn" class="icon-btn" title="下一首">⏭</button>
+          <span class="spacer"></span>
+          <button id="loopBtn" class="chip-btn" title="循环模式">列表循环</button>
+          <select id="speed" class="mini-select" title="倍速">
+            <option value="0.5">0.5×</option><option value="0.75">0.75×</option>
+            <option value="1" selected>1×</option><option value="1.25">1.25×</option>
+            <option value="1.5">1.5×</option><option value="1.75">1.75×</option>
+            <option value="2">2×</option>
+          </select>
+          <button id="dlBtn" class="chip-btn" title="下载">↓ 下载</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="statusbar">
+    <span id="health">● 连接中</span>
+    <span id="meta"></span>
+    <span class="spacer"></span>
+    <button id="logsBtn" class="text-btn">调试日志</button>
+  </footer>
+</div>
+
+<!-- 设置抽屉 -->
+<div id="drawer" class="drawer hidden">
+  <div class="drawer-head"><h2>设置</h2><button id="closeDrawer" class="icon-btn">✕</button></div>
+  <div class="drawer-body">
+
+    <div class="group">
+      <div class="group-title">账号登录（Cookie 只存本机）</div>
+      <label>网易云 Cookie（MUSIC_U 等）</label>
+      <textarea id="neteaseCookie" rows="2" placeholder="粘贴 Cookie，留空即匿名"></textarea>
+      <label>B站 Cookie（SESSDATA 等）</label>
+      <textarea id="biliCookie" rows="2" placeholder="可扫码登录，也可手动粘贴"></textarea>
+      <div class="row">
+        <button id="qrBtn" class="btn-primary">B站扫码登录</button>
+        <span id="qrState" class="hint"></span>
+      </div>
+      <div id="qrBox" class="qr-box hidden"></div>
+      <label>YouTube Music Cookie</label>
+      <textarea id="ytCookie" rows="2"></textarea>
+      <div class="hint">大陆网络到 music.youtube.com 通常不可达；YT Cookie 仅登记，本版未接 Innertube 音源。</div>
+    </div>
+
+    <div class="group">
+      <div class="group-title">自建服务器（Subsonic / Navidrome）</div>
+      <label>地址</label><input id="serverUrl" placeholder="https://your.server">
+      <div class="row"><input id="serverUser" placeholder="用户名"><input id="serverPass" type="password" placeholder="密码"></div>
+    </div>
+
+    <div class="group">
+      <div class="group-title">自定义音源（声明式 JSON / .js 配置，可真搜）</div>
+      <textarea id="customCfg" rows="4" placeholder='{"name":"示例","search":"https://api.example.com/s?q={query}","list":"data","fields":{"title":"name","artist":"singer","cover":"pic","url":"url"}}'></textarea>
+      <div class="row"><button id="addCustomBtn" class="btn-primary">导入配置</button>
+        <button id="pickCustomBtn" class="text-btn">选择文件</button>
+        <input type="file" id="customFile" accept=".json,.js,*/*" hidden></div>
+      <div id="customList" class="mini-list"></div>
+      <div id="importProgress" class="progress hidden"><div id="importBar"></div><span id="importText"></span></div>
+    </div>
+
+    <div class="group">
+      <div class="group-title">星光音源（MusicFree 插件订阅）</div>
+      <label>订阅索引</label>
+      <input id="pluginsUrl" placeholder="https://gitee.com/maotoumao/MusicFreePlugins/raw/master/plugins.json">
+      <div class="row"><button id="pluginImportBtn" class="btn-primary">导入订阅</button>
+        <button id="pluginTestBtn" class="text-btn">连接测试</button></div>
+      <div id="pluginResult" class="mini-list"></div>
+      <div class="hint">Linux 版未接 JS 运行时：插件可登记、下载与连通性测试，暂不执行插件检索。需要真正可搜请用上面的「自定义音源」。</div>
+    </div>
+
+    <div class="group">
+      <div class="group-title">其他</div>
+      <label>本地音乐目录（每行一个，留空扫描 ~/Music）</label>
+      <textarea id="localFolders" rows="2"></textarea>
+      <label>端口（重启生效）</label><input id="port" type="number" min="1024" max="65535">
+      <label class="row"><input type="checkbox" id="mpris"> 启用 MPRIS 桌面媒体控制（需桥接脚本）</label>
+      <div class="row"><button id="saveBtn" class="btn-primary">保存设置</button>
+        <button id="exportLogBtn" class="text-btn">导出 .log</button></div>
+    </div>
+
+    <div class="about" id="about"></div>
+  </div>
+</div>
+
+<!-- 权属声明 -->
+<div id="consentMask" class="mask hidden">
+  <div class="dialog">
+    <h2>音源导入权属声明</h2>
+    <p>您所导入的音源文件均来源于公开网络，其相关知识产权（包括但不限于著作权、邻接权等）归原始权利人所有。本软件仅提供技术导入工具，不对音源内容的合法性、真实性、安全性及权属状态作任何明示或暗示的保证。</p>
+    <p>生效与异议：若您不同意本声明任何条款，请勿执行导入操作。一旦执行导入，即表示您无条件接受本声明的全部约束。</p>
+    <div class="row end"><button id="consentNo" class="text-btn">暂不导入</button>
+      <button id="consentYes" class="btn-primary">我已阅读并同意</button></div>
+  </div>
+</div>
+
+<!-- 通用弹窗 -->
+<div id="modalMask" class="mask hidden">
+  <div class="dialog"><h2 id="modalTitle">提示</h2><div id="modalBody"></div>
+    <div class="row end"><button id="modalClose" class="btn-primary">关闭</button></div></div>
+</div>
+
+<!-- 日志面板 -->
+<div id="logMask" class="mask hidden">
+  <div class="dialog wide"><h2>全局调试日志</h2>
+    <pre id="logText"></pre>
+    <div class="row end"><button id="logRefresh" class="text-btn">刷新</button>
+      <button id="logExport" class="text-btn">导出 .log</button>
+      <button id="logClose" class="btn-primary">关闭</button></div></div>
+</div>
+
+<audio id="audio" preload="metadata"></audio>
+<script src="/app.js"></script>
+</body>
+</html>
