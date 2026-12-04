@@ -65,6 +65,8 @@ data class UserSettings(
     val customPoolTracksJson: String = "", // BV / 收藏夹导入并勾选后的本机曲目
     val biliVideoMode: Boolean = false,    // B站视频：false=纯音频 dash.audio，true=合并流带画面
     val videoAspect: VideoAspect = VideoAspect.AUTO,  // 自适应（横 16:9 / 竖屏自动）/ 铺满裁剪
+    // 流体云 / 灵动岛：把标准媒体会话与通知元数据补到最完整，供各厂商系统侧胶囊读取。
+    val liveCapsule: Boolean = true,
 )
 
 class SettingsStore(private val context: Context) {
@@ -106,6 +108,7 @@ class SettingsStore(private val context: Context) {
         val CUSTOM_POOL_TRACKS = stringPreferencesKey("custom_pool_tracks")
         val BILI_VIDEO_MODE = booleanPreferencesKey("bili_video_mode")
         val VIDEO_ASPECT = stringPreferencesKey("video_aspect")
+        val LIVE_CAPSULE = booleanPreferencesKey("live_capsule")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { p ->
@@ -154,6 +157,7 @@ class SettingsStore(private val context: Context) {
             biliVideoMode = p[Keys.BILI_VIDEO_MODE] ?: false,
             videoAspect = runCatching { VideoAspect.valueOf(p[Keys.VIDEO_ASPECT] ?: VideoAspect.AUTO.name) }
                 .getOrDefault(VideoAspect.AUTO),
+            liveCapsule = p[Keys.LIVE_CAPSULE] ?: true,
         )
     }
 
@@ -198,6 +202,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setCustomPoolTracksJson(v: String) = edit { it[Keys.CUSTOM_POOL_TRACKS] = v }
     suspend fun setBiliVideoMode(v: Boolean) = edit { it[Keys.BILI_VIDEO_MODE] = v }
     suspend fun setVideoAspect(v: VideoAspect) = edit { it[Keys.VIDEO_ASPECT] = v.name }
+    suspend fun setLiveCapsule(v: Boolean) = edit { it[Keys.LIVE_CAPSULE] = v }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit { block(it) }

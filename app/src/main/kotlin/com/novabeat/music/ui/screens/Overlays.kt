@@ -78,6 +78,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import com.novabeat.music.service.OemLiveCapsule
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -808,6 +809,13 @@ fun SettingsSheet(
                     }
                 }
             }
+            item { GroupLabel("系统媒体卡片 / 流体云") }
+            item {
+                val vendor = remember { OemLiveCapsule.detect() }
+                SettingToggle("流体云 / 灵动岛 兼容模式",
+                    "补全标准媒体会话与通知元数据（进度、计时、封面、常驻），供各厂商系统侧胶囊读取。当前设备：${vendor.label}。${vendor.hint}",
+                    s.liveCapsule) { vm.setLiveCapsule(it) }
+            }
             item { GroupLabel("B站播放") }
             item { SettingToggle("显示视频画面（音频 + 画面）",
                 "关闭时只取 dash.audio 纯音频；开启时优先用合并流，拿不到就拼 dash 的 video+audio，避免黑屏。切换后重新点歌生效。部分高码率仍需 Cookie。",
@@ -841,8 +849,13 @@ fun SettingsSheet(
                     Text("支持作者", modifier = Modifier.weight(1f))
                 }
             }
-            item { Text("NovaBeat Fix-26.5.20-Alpha.20261203.1 · Material 3 Expressive",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item {
+                val ver = remember { runCatching {
+                    context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+                }.getOrDefault("") }
+                Text("NovaBeat $ver · Material 3 Expressive",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             item {
                 Text("本产品使用了 NeriPlayer 的登录源码（GPL-3.0）。"
                     + "项目：https://github.com/cwuom/NeriPlayer · 原作者：cwuom / ouom。"

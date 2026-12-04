@@ -367,6 +367,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 s.onPrev = { prev() }
                 s.onEnded = { onEnded() }
                 s.setSpeed(speed); s.setRepeat(repeat); s.setShuffle(shuffle)
+                s.setLiveCapsule(_settings.value.liveCapsule)
                 // 登录态必须在绑定后也推一次，否则冷启动到扫码前那段拉流拿不到 Cookie。
                 s.updateBiliCookie(_settings.value.biliCookie)
                 s.setVideoAspect(_settings.value.videoAspect)
@@ -389,6 +390,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 backupPlatform = it.backupPlatform
                 service?.updateBiliCookie(it.biliCookie)
                 service?.setVideoAspect(it.videoAspect)
+                service?.setLiveCapsule(it.liveCapsule)
             }
         }
         viewModelScope.launch {
@@ -951,6 +953,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         settingsStore.setCustomPoolSources(cur)
         refreshRecommendations(force = true, user = true)
     }
+    fun setLiveCapsule(v: Boolean) = viewModelScope.launch { settingsStore.setLiveCapsule(v) }
     fun setVideoAspect(v: VideoAspect) = viewModelScope.launch {
         settingsStore.setVideoAspect(v)
         service?.setVideoAspect(v)

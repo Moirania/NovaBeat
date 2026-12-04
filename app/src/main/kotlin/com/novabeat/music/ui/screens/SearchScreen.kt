@@ -25,8 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -90,18 +88,38 @@ private fun HistoryChip(word: String, compact: Boolean, onClick: () -> Unit, onR
     }
 }
 
+/**
+ * 筛选组容器：M3E 的 container grouping。成对语义角色，外层 20dp 圆角、
+ * 内层 12dp padding（inner = outer − padding 的形状层级）；具体 dp 为设计决策，非 M3 规范值。
+ * 组内用 WrapRow 自动折行，保证窄屏下「YT Music」这类长标签完整可见，不再被横向裁切。
+ */
+@Composable
+private fun FilterGroup(content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) { content() }
+}
+
 @Composable
 fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
     val widthDp = LocalConfiguration.current.screenWidthDp
     val chipTone = if (widthDp < 360) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge
     LazyColumn(
         modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        // 16dp 内容边距 + 12dp 组间距：列表保持冷静，表达只留给首屏与播放页。
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, contentDescription = "返回") }
+                IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Filled.ArrowBack, contentDescription = "返回")
+                }
+                Spacer(Modifier.width(8.dp))
                 Text("搜索", style = MaterialTheme.typography.headlineSmallEmphasized)
             }
         }
@@ -123,20 +141,27 @@ fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
             )
         }
         item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(SearchTarget.entries.toList(), key = { it.name }) { t ->
-                    FilterChip(selected = vm.searchTarget == t, onClick = { vm.chooseSearchTarget(t) },
-                        label = { Text(t.label, style = chipTone, maxLines = 1) })
+            FilterGroup {
+                Text("搜索类型", style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                WrapRow(horizontalGap = 8.dp, verticalGap = 8.dp) {
+                    SearchTarget.entries.forEach { t ->
+                        FilterChip(selected = vm.searchTarget == t, onClick = { vm.chooseSearchTarget(t) },
+                            label = { Text(t.label, style = chipTone, maxLines = 1) })
+                    }
                 }
             }
         }
-        item { SectionHeader("搜索音源") }
         item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(MusicSource.entries.toList(), key = { it.name }) { s ->
-                    FilterChip(selected = vm.selectedSource == s,
-                        onClick = { vm.setSource(if (vm.selectedSource == s) null else s) },
-                        label = { Text(s.label, style = chipTone, maxLines = 1) })
+            FilterGroup {
+                Text("搜索音源", style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                WrapRow(horizontalGap = 8.dp, verticalGap = 8.dp) {
+                    MusicSource.entries.forEach { s ->
+                        FilterChip(selected = vm.selectedSource == s,
+                            onClick = { vm.setSource(if (vm.selectedSource == s) null else s) },
+                            label = { Text(s.label, style = chipTone, maxLines = 1) })
+                    }
                 }
             }
         }
@@ -160,10 +185,13 @@ fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
         if (vm.query.isBlank()) {
             item { SectionHeader("试试这样搜") }
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                // M3E list item 语义：48dp 最小触控区、成对语义色、冷静无装饰。
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     vm.hotSearches.forEach { word ->
-                        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
-                            .clickable(role = Role.Button) { vm.updateQuery(word); vm.search(word) },
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(role = Role.Button) { vm.updateQuery(word); vm.search(word) }
+                            .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Text(word, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                             Icon(Icons.Filled.Search, contentDescription = null,
@@ -174,8 +202,10 @@ fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
             }
         } else {
             item {
-                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
-                    .clickable(role = Role.Button) { vm.search() },
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button) { vm.search() }
+                    .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Search, contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))

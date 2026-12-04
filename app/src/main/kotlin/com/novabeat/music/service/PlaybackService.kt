@@ -310,7 +310,9 @@ class PlaybackService : Service() {
                 player.pause()
                 _state.value = _state.value.copy(sleepEndsAt = 0L)
             }
-            if (tick++ % 4 == 0) updateCompatState()
+            // 厂商胶囊按 PlaybackState 的 position/speed 算实时进度：
+            // 兼容模式每 1s 推一次，关闭时维持原来的 2s，省一点后台唤醒。
+            if (tick++ % (if (liveCapsule) 2 else 4) == 0) updateCompatState()
             handler.postDelayed(this, 500L)
         }
     }
@@ -338,6 +340,20 @@ class PlaybackService : Service() {
             .putString(MediaMetadataCompat.METADATA_KEY_TITLE, item?.title ?: "NovaBeat")
             .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, item?.artist?.ifBlank { "正在播放" } ?: "正在播放")
             .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, player.duration.coerceAtLeast(0L))
+        // 流体云 / 灵动岛 / Now Bar 常读的标准字段：mediaId、专辑、显示描述。
+        // 不写厂商私有 extras 键；私有胶囊由系统按这套标准数据决定是否提升。
+        if (liveCapsule) {
+            item?.let {
+                meta.putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, it.id)
+                meta.putString(MediaMetadataCompat.METADATA_KEY_ALBUM, "NovaBeat")
+                meta.putString(MediaMetadataCompat.METADATA_KEY_ALBUM_ARTIST,
+                    it.artist.ifBlank { "NovaBeat" })
+                meta.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_DESCRIPTION,
+                    "${it.title} · ${it.artist.ifBlank { "未知艺人" }}")
+            }
+            meta.putLong(MediaMetadataCompat.METADATA_KEY_TRACK_NUMBER, 1L)
+            meta.putLong(MediaMetadataCompat.METADATA_KEY_NUM_TRACKS, 1L)
+        }
         coverBitmap?.let { meta.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it) }
         // 蓝牙、车载与部分 OEM 媒体面板不读 Bitmap，只认 URI；两套都给。
         // 标题副标题用 DISPLAY_* 键，避免不同设备取到空串。
@@ -597,6 +613,14 @@ class PlaybackService : Service() {
         player.setPlaybackParameters(PlaybackParameters(value))
         updateCompatState()
     }
+    /** 流体云 / 灵动岛兼容模式：把标准媒体会话与通知元数据补到最完整（默认开）。 */
+    @Volatile private var liveCapsule = true
+    fun setLiveCapsule(value: Boolean) {
+        liveCapsule = value
+        updateCompatState()
+        notifyNow()
+    }
+
     fun setRepeat(value: RepeatMode) { _state.value = _state.value.copy(repeat = value) }
     fun setShuffle(value: Boolean) { _state.value = _state.value.copy(shuffle = value) }
     fun setVolume(value: Float) {
@@ -643,7 +667,7 @@ class PlaybackService : Service() {
             .setShowActionsInCompactView(0, 1, 2)
             .setShowCancelButton(false)
         compatSession?.sessionToken?.let { style.setMediaSession(it) }
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val b = NotificationCompat.Builder(this, CHANNEL_ID)
             .setStyle(style)
             .setSmallIcon(R.drawable.ic_stat_music)
             .setContentTitle(item?.title ?: "NovaBeat")
@@ -653,7 +677,8 @@ class PlaybackService : Service() {
             .setOnlyAlertOnce(true)
             .setSound(null)
             .setVibrate(null)
-            .setOngoing(_state.value.playing)
+            // 兼容模式下暂停也常驻，避免厂商胶囊在暂停瞬间闪退。
+            .setOngoing(if (liveCapsule) true else _state.value.playing)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(android.R.drawable.ic_media_previous, "上一首", pending(ACTION_PREV))
             .addAction(
@@ -661,7 +686,8 @@ class PlaybackService : Service() {
                 if (_state.value.playing) "暂停" else "播放", pending(ACTION_TOGGLE)
             )
             .addAction(android.R.drawable.ic_media_next, "下一首", pending(ACTION_NEXT))
-            .build()
+        if (liveCapsule) OemLiveCapsule.applyNotification(b, _state.value.playing, player.currentPosition)
+        return b.build()
     }
 
     private fun notifyNow() {

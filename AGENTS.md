@@ -95,3 +95,12 @@ NovaBeat 为音乐与播客融合的 Android 应用，从零重写，使用 Mate
 - **起播延迟**：`startPlayback()` 的调用链里**禁止出现任何 suspend 网络请求**；封面、最近播放、歌词一律在起播后后台补，补到封面用 `PlaybackService.updateCover()` 刷新媒体卡片，不重新 prepare。网易云取流双通道并行、备用平台并行轮询且各自带短超时；`Http.get` 的 `connectMs/readMs` 必须可配；`DefaultHttpDataSource` 设 5s/8s 超时，候选 https 优先，`DefaultLoadControl` 起播缓冲 1.5s。
 - **卡顿问题本版不修**：`StyledSeekBar` 的 `withFrameNanos` 相位、播放页 500ms 进度重组与逐行 ICU 拼音转写保持原状，不要在修延迟时顺手改动。
 
+
+## Fix-26.5.20-Beta.20261203.2 追加契约
+
+- **搜索页筛选 chips**：两组筛选（SearchTarget / MusicSource）用 `WrapRow` 自动折行，禁止用横向 `LazyRow` 把「YT Music」这类长标签裁成半个词；按 M3E container grouping 装进成对语义色容器，组标题 `onSurfaceVariant`。筛选语义仍由 `FilterChip` 承担，列表与设置保持冷静。容器 20dp 圆角 / 12dp padding / 16dp 内容边距是**设计决策，非 M3 规范值**，文档里必须标注。
+- **视频页返回入口**：B站视频模式是纯黑底且 `SurfaceView` 为独立窗口层，原顶栏文字可能被吞。视频层内必须自带一枚悬浮返回键（48dp 触控区、`CircleShape` + `surfaceContainerHigh` 半透明、`ArrowBack`、`statusBarsPadding`、可访问名称「返回」），竖屏 / 横屏分栏 / 平板都要可见。
+- **流体云 / 灵动岛边界**：各厂商状态栏胶囊由**系统侧**渲染，私有实时活动样式需厂商 SDK 与签名白名单，第三方应用不能自行绘制。只做标准层：唯一 active 的 `MediaSessionCompat`、带 position/speed 的 `PlaybackStateCompat`（兼容模式 1s 推送）、`MEDIA_ID`/`ALBUM`/`DISPLAY_*` 等标准元数据、`CATEGORY_TRANSPORT` + chronometer + 暂停常驻。**禁止伪造任何厂商私有 extras 键或声称内置私有 SDK**。设置里必须显示设备识别与可达范围说明。
+- **关于页版本号**从 `PackageInfo` 动态读取，禁止写死版本字符串，避免每次发版漏改。
+- **B站下载**：必须复用播放链路的 `BiliStreamHeaders` / Cookie / Range 与多档 backup 逐条重试，禁止裸 `HttpURLConnection` 只取第一条直链；B站曲目下载要给「音频 / 视频」二选一，视频落公共「电影/NovaBeat」，dash 分离流用 `MediaMuxer` 本地封装（不解码），封装失败降级为两个文件。
+- **工作流产物只走 Actions artifacts**，`permissions: contents: read`，不得把 APK 推到分支；取包用 artifacts API，不依赖临时分支。

@@ -44,8 +44,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Download
@@ -320,6 +322,27 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                                 Modifier.fillMaxSize().background(Color.Black)
                             else Modifier.aspectRatio(target).background(Color.Black),
                         )
+                        // 视频画面是纯黑底，且 SurfaceView 是独立窗口层，原顶栏文字容易被吞掉。
+                        // 在视频层内补一枚悬浮返回键（48dp 触控区 + 半透明语义容器），
+                        // 保证竖屏/横屏/平板都能退回去。M3E：IconButton 语义、状态不单靠颜色。
+                        Box(Modifier.align(Alignment.TopStart)
+                            .statusBarsPadding().padding(8.dp)
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f))
+                            .clickable(role = Role.Button, onClick = onBack)) {
+                            Icon(Icons.Filled.ArrowBack, contentDescription = "返回",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.align(Alignment.Center).size(22.dp))
+                        }
+                        Box(Modifier.align(Alignment.TopEnd)
+                            .statusBarsPadding().padding(8.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f))
+                            .padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            Text("视频播放", style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface)
+                        }
                     }
                 }
             }
