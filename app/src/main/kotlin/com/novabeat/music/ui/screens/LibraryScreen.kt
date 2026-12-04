@@ -115,7 +115,7 @@ fun LibraryScreen(vm: NovaBeatViewModel) {
                             Artwork(t.coverUrl, 56.dp); Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(t.title, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                                Text("已下载 · 可离线", style = MaterialTheme.typography.bodySmall,
+                                Text(if (t.id.endsWith("_video")) "已下载视频 · 可离线" else "已下载 · 可离线", style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.primary)
                             }
                             IconButton(onClick = { vm.playTrack(t, vm.downloadedTracks) }) {

@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.novabeat.music.core.model.CustomSource
+import com.novabeat.music.core.model.DownloadMode
 import com.novabeat.music.core.model.Destination
 import com.novabeat.music.core.model.LyricAlign
 import com.novabeat.music.core.model.LyricAnimation
@@ -1869,27 +1870,40 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     val candidateTracks: List<Track> get() =
         (recent + localTracks + favorites + downloadedTracks + searchResults).distinctBy { it.id }
 
-    /** 歌曲下载：解析真实直链后写入公共「音乐/NovaBeat」，其他播放器与文件管理器可见。 */
-    fun downloadTrack(track: Track) = viewModelScope.launch {
-        AppLog.i(AppLog.Tag.DOWNLOAD, "开始下载 ${track.title}（${track.source.label}）")
+    /**
+     * 歌曲下载：解析真实直链后写入公共目录，其他播放器与文件管理器可见。
+     * B站修复：旧版只取第一条直链、裸 UA、Referer 带斜杠、不带 Cookie，遇到
+     * mcdn/edge 镜像 403 就直接失败。现在走 biliStreamSet 拿多档 audio + 所有 backup，
+     * 由 DownloadManager 用与播放器一致的 B站请求头逐条重试。
+     */
+    fun downloadTrack(track: Track, mode: DownloadMode = DownloadMode.AUDIO) = viewModelScope.launch {
+        if (mode == DownloadMode.VIDEO) { downloadBiliVideo(track); return@launch }
+        AppLog.i(AppLog.Tag.DOWNLOAD, "开始下载音频 ${track.title}（${track.source.label}）")
         if (downloadedTracks.any { it.id == track.id }) { snack = "这首已经下载过了，去音乐库「下载内容」里找"; return@launch }
         downloadProgress = 0f
         val s = settingsStore.settings.first()
-        val direct = track.url.takeIf { it.startsWith("http") }
-            ?: resolvedCache[track.id]?.firstOrNull()
-        val urls = if (direct != null) listOf(direct) else
-            withTimeoutOrNull(7_000) { music.resolveUrls(track, s) }.orEmpty()
-                .ifEmpty { withTimeoutOrNull(7_000) { music.resolveByQuery(track.title, track.artist, s) }.orEmpty() }
+        val isBili = track.source == MusicSource.BILIBILI
+        val urls = if (isBili) {
+            // 多档 playurl 的 audio + durl 全部候选，upos 主站已排在镜像前面。
+            runCatching { music.biliStreamSet(track.id, s.biliCookie) }.getOrNull()
+                ?.let { (it.audio + it.combined).distinct() }.orEmpty()
+                .ifEmpty { resolvedCache[track.id].orEmpty() }
+        } else {
+            val direct = track.url.takeIf { it.startsWith("http") }
+                ?: resolvedCache[track.id]?.firstOrNull()
+            if (direct != null) listOf(direct) else
+                withTimeoutOrNull(7_000) { music.resolveUrls(track, s) }.orEmpty()
+                    .ifEmpty { withTimeoutOrNull(7_000) { music.resolveByQuery(track.title, track.artist, s) }.orEmpty() }
+        }
         if (urls.isEmpty()) {
             downloadProgress = null
             snack = "下载失败：取不到播放链接，切换音源或填写 Cookie 再试"
             return@launch
         }
-        val referer = if (urls.first().contains("bilibili") || urls.first().contains("hdslb"))
-            "https://www.bilibili.com/" else ""
         val r = downloadManager.downloadToMusic(
-            url = urls.first(), name = track.title, artist = track.artist,
-            referer = referer,
+            urls = urls, name = track.title, artist = track.artist,
+            referer = if (isBili) "https://www.bilibili.com" else "",
+            cookie = if (isBili) s.biliCookie else "",
         ) { downloadProgress = it }
         r.fold(
             onSuccess = { saved ->
@@ -1898,7 +1912,39 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 downloadedTracks = library.downloadedTracks()
                 snack = "已保存到 ${saved.where}，可在文件管理器或其他播放器里打开"
             },
-            onFailure = { snack = "下载失败：${it.message?.take(60) ?: "写不进音乐目录"}；Android 9 设备需允许存储权限" }
+            onFailure = { snack = "下载失败：${it.message?.take(80) ?: "写不进音乐目录"}；B站请确认已登录，Android 9 需允许存储权限" }
+        )
+        downloadProgress = null
+    }
+
+    /** B站视频下载：durl 合并流优先，只有 dash 分离流时本地封装成一个 mp4。 */
+    private fun downloadBiliVideo(track: Track) = viewModelScope.launch {
+        AppLog.i(AppLog.Tag.DOWNLOAD, "开始下载视频 ${track.title}")
+        val key = "${track.id}_video"
+        if (downloadedTracks.any { it.id == key }) { snack = "这个视频已经下载过了，去音乐库「下载内容」里找"; return@launch }
+        downloadProgress = 0f
+        val s = settingsStore.settings.first()
+        val st = runCatching { music.biliStreamSet(track.id, s.biliCookie) }.getOrNull()
+        if (st == null || (st.combined.isEmpty() && (st.video.isEmpty() || st.audio.isEmpty()))) {
+            downloadProgress = null
+            snack = "视频下载失败：该稿件没有可下载的视频流（可能需要登录或受版权限制）"
+            return@launch
+        }
+        val r = downloadManager.downloadBiliVideo(
+            combined = st.combined, videos = st.video, audios = st.audio,
+            name = track.title, artist = track.artist, cookie = s.biliCookie,
+        ) { downloadProgress = it }
+        r.fold(
+            onSuccess = { saved ->
+                library.addTrackDownload(track.copy(
+                    id = key, url = saved.uri,
+                    coverUrl = if (track.coverUrl.isBlank()) runCatching { music.cover(track, s) }.getOrDefault("") else track.coverUrl,
+                    isLocal = true,
+                ))
+                downloadedTracks = library.downloadedTracks()
+                snack = "视频已保存到 ${saved.where}"
+            },
+            onFailure = { snack = "视频下载失败：${it.message?.take(80) ?: "线路不可用"}；请确认已登录 B站" }
         )
         downloadProgress = null
     }

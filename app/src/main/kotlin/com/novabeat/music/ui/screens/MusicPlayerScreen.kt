@@ -5,6 +5,7 @@ import android.view.SurfaceView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
 import com.novabeat.music.core.model.MusicSource
+import com.novabeat.music.core.model.DownloadMode
 import com.novabeat.music.core.model.VideoAspect
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -125,6 +126,7 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
     var preview by remember { mutableStateOf<Float?>(null) }
     var speedOpen by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
+    var downloadChoice by remember { mutableStateOf(false) }
     var actionText by remember { mutableStateOf<String?>(null) }
     var separatePane by remember { mutableStateOf(false) } // false=封面, true=歌词
 
@@ -412,7 +414,25 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
 
             // 七个等宽单元：不再横向滚动或挤成一团，左右完全对称。
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                EqualAction(Modifier.weight(1f), Icons.Filled.Download, "下载到音乐目录") { track?.let { vm.downloadTrack(it) } }
+                // B站曲目点下载给「音频 / 视频」二选一；其他音源仍直接下音频。
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    EqualAction(Modifier.fillMaxWidth(), Icons.Filled.Download, "下载") {
+                        if (track != null && track.source == MusicSource.BILIBILI) downloadChoice = true
+                        else track?.let { vm.downloadTrack(it) }
+                    }
+                    DropdownMenu(expanded = downloadChoice, onDismissRequest = { downloadChoice = false }) {
+                        DropdownMenuItem(
+                            text = { Text("下载音频（只存声音）") },
+                            leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
+                            onClick = { downloadChoice = false; track?.let { vm.downloadTrack(it, DownloadMode.AUDIO) } },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("下载视频（含画面）") },
+                            leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
+                            onClick = { downloadChoice = false; track?.let { vm.downloadTrack(it, DownloadMode.VIDEO) } },
+                        )
+                    }
+                }
                 EqualAction(Modifier.weight(1f), Icons.Filled.PlaylistAdd, "加入歌单") { if (track != null) vm.openAddToPlaylist() }
                 EqualAction(Modifier.weight(1f), Icons.Filled.VolumeUp, "音量") { vm.openVolume() }
                 EqualAction(Modifier.weight(1f), Icons.Filled.Devices, "输出设备") { vm.openOutput() }
@@ -443,6 +463,13 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                         DropdownMenuItem(text = { Text("复制当前歌词") },
                             leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
                             onClick = { moreOpen = false; vm.copyText(vm.lyrics) })
+                        if (track?.source == MusicSource.BILIBILI) {
+                            DropdownMenuItem(
+                                text = { Text("下载 B站视频（含画面）") },
+                                leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
+                                onClick = { moreOpen = false; track?.let { vm.downloadTrack(it, DownloadMode.VIDEO) } },
+                            )
+                        }
                         DropdownMenuItem(text = { Text("保存歌词到文件") },
                             leadingIcon = { Icon(Icons.Filled.Save, contentDescription = null) },
                             onClick = {
