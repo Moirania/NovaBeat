@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write  # 临时：取包，完成后恢复 read
+  contents: read
 
 jobs:
   build:
@@ -69,22 +69,6 @@ jobs:
             build-output.log
             ci-errors.txt
           if-no-files-found: warn
-
-      - name: Publish APK to asset branch
-        if: success()
-        run: |
-          set -e
-          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
-          OUT="NovaBeat-Fix-26.5.20-Beta.20261203.2-release.apk"
-          cp "$APK" "/tmp/$OUT"
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout --orphan ci-asset
-          git rm -rf --cached . > /dev/null 2>&1 || true
-          cp "/tmp/$OUT" "./$OUT"
-          git add -f "./$OUT"
-          git commit -q -m "ci: publish release apk"
-          git push -f origin ci-asset
 
       - name: Upload APK artifact
         if: always()
