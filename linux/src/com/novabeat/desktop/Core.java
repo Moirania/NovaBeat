@@ -19,7 +19,7 @@ import java.util.zip.GZIPInputStream;
 /** 基础设施：JSON、HTTP、日志、配置、流代理。纯 JDK 11，无第三方依赖。 */
 public final class Core {
 
-    public static final String VERSION = "26.5.20-Beta.20261203.2-Linux.0";
+    public static final String VERSION = "26.5.20-Beta.20261203.2-Linux.1";
     public static final String UA_PC = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
             + "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
     public static final String UA_APP = "NovaBeat-Linux/" + VERSION;
@@ -273,7 +273,7 @@ public final class Core {
         /** 不记录完整直链与 Cookie：query 一律剥掉，Cookie 值脱敏。 */
         private static String sanitize(String s) {
             if (s == null) return "";
-            return s.replaceAll("(?i)(cookie|set-cookie|sessdata|music_u|csrf_token)=[^;\\s]+", "$1=***")
+            return s.replaceAll("(?i)(cookie|set-cookie|sessdata|music_u|csrf_token|appid|privatekey|apikey|access_token|token)=[^;\\s]+", "$1=***")
                     .replaceAll("(https?://[^\\s?]+)\\?[^\\s]*", "$1");
         }
         private static void rotate() {
@@ -329,6 +329,8 @@ public final class Core {
             data.putIfAbsent("serverPass", "");
             data.putIfAbsent("mpris", true);
             data.putIfAbsent("videoAspect", "contain");
+            data.putIfAbsent("ncmEnabled", true);
+            data.putIfAbsent("ncmPath", "");
             save();
         }
         public static synchronized String s(String k) { return Json.str(data.get(k)); }

@@ -41,3 +41,16 @@ Web 端只用基础 M3 语义（成对颜色角色、容器分组、组件按行
 零第三方依赖。仅需 JDK/JRE 11+（用到 `jdk.httpserver`、`java.net.http`、`java.crypto`）。
 `ffmpeg` 与 `qrencode` 为可选外部命令，缺失时分别降级为「双文件」与「链接文本」。
 MPRIS 桥需要 `python3-dbus` / `python3-gi`，不可用时静默跳过。
+
+
+## 网易云音乐 CLI 与官方 Agent Skills（仅作外部工具引用，未分发）
+
+- 工具：[`@music163/ncm-cli`](https://www.npmjs.com/package/@music163/ncm-cli)，
+  网易云音乐官方命令行工具，基于网易云音乐开放平台 API。
+- 技能包：[`NetEase/skills`](https://github.com/NetEase/skills)（含 `netease-music-cli` 执行层与
+  `netease-music-assistant` 决策层），供支持 skills 的 AI Agent 通过 `npx skills add` 安装。
+- 本项目**不分发、不打包、不修改**上述 CLI 或技能包，只在运行时探测并调用用户本机已安装的
+  `ncm-cli`；命令形态与输出样例引自官方公开文档。API 凭证（App ID / Private Key / API Key）
+  由用户本人在网易云音乐开放平台入驻获取并自行配置，本项目不内置、不索取、不代申请。
+- `npx skills add` 面向 AI Agent，本项目不执行、不加载第三方 Agent 技能。
+- 网易云音乐与 NetEase 相关标识归各自权利人所有；本项目不宣称获得官方背书或认证。

@@ -5,6 +5,7 @@ const S = {
   tracks: [], current: -1, urls: [], urlIdx: 0,
   loop: 'list', playing: false, lines: [],
   sources: new Set(['local', 'netease', 'bili', 'custom', 'server']),
+  recommendRound: 0,
   videoMode: false, lastResolve: null, dlId: null,
 };
 
@@ -39,7 +40,7 @@ async function boot() {
     box.innerHTML = '';
     s.forEach(x => {
       const b = document.createElement('button');
-      b.className = 'chip' + (S.sources.has(x.id) ? ' on' : '');
+      b.className = 'chip' + (S.sources.has(x.id) && x.id !== 'ncm' ? ' on' : '');
       b.textContent = x.label;
       b.onclick = () => {
         if (S.sources.has(x.id)) S.sources.delete(x.id); else S.sources.add(x.id);
@@ -63,6 +64,8 @@ function fillConfig(c) {
   $('serverUser').value = c.serverUser || '';
   $('localFolders').value = c.localFolders || '';
   $('mpris').checked = c.mpris !== false;
+  $('ncmPath').value = c.ncmPath || '';
+  $('ncmEnabled').checked = c.ncmEnabled !== false;
   $('neteaseCookie').placeholder = c.neteaseCookie || '粘贴 Cookie，留空即匿名';
   $('biliCookie').placeholder = c.biliCookie || '可扫码登录，也可手动粘贴';
   $('ytCookie').placeholder = c.ytCookie || '';
@@ -129,6 +132,7 @@ async function playAt(i) {
   try {
     d = await api('/api/resolve?source=' + encodeURIComponent(t.source)
       + '&id=' + encodeURIComponent(t.rawId || t.url || t.id)
+      + '&title=' + encodeURIComponent(t.title || '') + '&artist=' + encodeURIComponent(t.artist || '')
       + '&mode=' + (S.videoMode ? 'video' : 'audio') + '&probe=1');
   } catch (e) { toast('取流失败：' + e.message); return; }
   S.lastResolve = d; S.urls = d.urls || []; S.urlIdx = 0;
@@ -140,6 +144,7 @@ async function playAt(i) {
   startCandidate();
 
   if (t.source === 'netease') loadLyric(t);
+  else if (t.source === 'ncm') loadNcmLyric(t);
   else clearLyric();
   if (t.source === 'bili' && (d.hasVideo || (d.combinedUrls || []).length)) showVideoButton(t);
   else hideVideoButton();
@@ -191,6 +196,14 @@ function onEnded() {
 async function loadLyric(t) {
   const d = await api('/api/lyric?source=netease&id=' + encodeURIComponent(t.rawId));
   setLyric(d.lines || []);
+}
+async function loadNcmLyric(t) {
+  const sid = t.ncmEncryptedId || t.ncmOriginalId || t.rawId || '';
+  if (!sid) { clearLyric(); return; }
+  try {
+    const d = await api('/api/ncm/lyric?songId=' + encodeURIComponent(sid));
+    setLyric(d.lines || []);
+  } catch (e) { clearLyric(); }
 }
 function setLyric(lines) {
   S.lines = lines;
@@ -337,6 +350,8 @@ async function saveSettings() {
     serverPass: $('serverPass').value,
     localFolders: $('localFolders').value,
     mpris: $('mpris').checked,
+    ncmPath: $('ncmPath').value.trim(),
+    ncmEnabled: $('ncmEnabled').checked,
   };
   if ($('neteaseCookie').value.trim()) body.neteaseCookie = $('neteaseCookie').value.trim();
   if ($('biliCookie').value.trim()) body.biliCookie = $('biliCookie').value.trim();
@@ -475,5 +490,32 @@ $('consentYes').onclick = async () => {
   toast('已同意声明，可在设置里导入音源订阅');
 };
 $('consentNo').onclick = () => { $('consentMask').classList.add('hidden'); toast('未同意，本地与官方音源仍可正常使用'); };
+
+/* ── ncm-cli ─────────────────────────────────────────── */
+$('ncmStatusBtn').onclick = async () => {
+  $('ncmStatus').innerHTML = '<div class="mini-item">检测中…</div>';
+  const r = await api('/api/ncm/status');
+  const rows = [];
+  rows.push(`<div class="mini-item"><span class="${r.installed?'ok':'no'}">${r.installed?'●':'✕'}</span>
+    <span>安装</span><span class="spacer"></span><span>${esc(r.version || '未检测到')}</span></div>`);
+  rows.push(`<div class="mini-item"><span class="${r.state==='ready'?'ok':'no'}">${r.state==='ready'?'●':'✕'}</span>
+    <span>凭证 / 登录</span><span class="spacer"></span><span>${esc(r.state)}</span></div>`);
+  if ((r.helpCommands || []).length)
+    rows.push(`<div class="mini-item"><span class="ok">●</span><span>--help 发现</span>
+      <span class="spacer"></span><span>${esc(r.helpCommands.slice(0, 12).join(' / '))}</span></div>`);
+  (r.commands || []).forEach(c => rows.push(`<div class="mini-item"><code>${esc(c)}</code></div>`));
+  $('ncmStatus').innerHTML = rows.join('');
+  toast(r.message);
+};
+$('recommendBtn').onclick = async () => {
+  toast('正在按最近播放生成推荐关键词…');
+  try {
+    const d = await api('/api/ncm/recommend?rounds=' + (++S.recommendRound));
+    S.tracks = d.tracks || [];
+    $('listTitle').textContent = '为你推荐 · CLI · ' + S.tracks.length + ' 条';
+    render();
+    toast((d.reason || '') + ' · ' + (d.method || ''));
+  } catch (e) { toast('推荐失败：' + e.message); }
+};
 
 boot();

@@ -40,6 +40,7 @@ Android API，可直接作为 `commonMain` 的业务层复用。
 | 哔哩哔哩 | ✅ | ✅ | 见下节 |
 | 自定义音源 | ✅ | ✅ | 声明式 JSON / `.js` 配置：`{query}` 模板 + `list` 数组路径 + `fields` 字段映射，**真正可搜** |
 | 自建服务器 | ✅ | ✅ | Subsonic REST `search3` + `stream`，适配 Navidrome 等 |
+| 网易云 CLI | ✅ | ✅ | 调用本机 `ncm-cli`（官方开放平台）；需用户自行安装/入驻，详见下节 |
 | MusicFree 插件 | ⚠️ | ❌ | 订阅索引导入、脚本下载与**连接测试**可用；Linux 版未接 JS 运行时，**不执行插件检索** |
 
 「全部」搜索并行请求各源并在结果里标注来源与耗时。
@@ -63,6 +64,48 @@ Android API，可直接作为 `commonMain` 的业务层复用。
 - **下载**：音频落 `~/Music/NovaBeat`，视频落 `~/Videos/NovaBeat`；dash 分离流用
   `ffmpeg -c copy` 本地封装（只搬运样本、不解码），没有 ffmpeg 时降级为「画面 + 音频」两个文件；
   下载有可视化进度与逐条候选重试
+
+## 网易云官方 CLI（ncm-cli）
+
+参考 [NetEase/skills](https://github.com/NetEase/skills) 的三层 CLI 思路：App 不再自造一套音乐协议，
+而是把**本机已装好的 ncm-cli** 当作可被任意语言 spawn 的原子工具——子进程 + stdout 解析，
+`--help` 渐进发现命令，不把命令表写死。命令形态取自
+[官方 CLI 页](https://music.163.com/st/ncmcli) 与[开放平台文档](https://developer.music.163.com/st/developer/document?docId=2327e302009c437eb02af48f63d6e514)。
+
+**在你自己的机器上先做这三步（App 不代劳）**：
+
+```bash
+npm install -g @music163/ncm-cli     # Node.js >= 18
+ncm-cli configure                    # 开放平台入驻后配置 App ID / Private Key
+ncm-cli login                        # 网易云 App 扫码授权
+# 可选：给你自己的 AI Agent 装官方技能包（与 App 无关）
+npx skills add https://github.com/NetEase/skills
+```
+
+然后在设置 →「网易云 CLI」点**检测状态**，或在搜索页勾选「网易云 CLI」chips。
+
+App 实际调用：`search song --keyword … [--output json]`、`song lyric --songId …`、
+`state` / `--version` / `--help`。输出按**优先 JSON、失败降级 human 文本**双路解析
+（human 样例 `1. 江南 - 林俊杰 [专辑: 第二天堂] 4:27`），不写死字段，CLI 升级也不容易断。
+
+「为你推荐 · CLI」借鉴 `netease-music-assistant` 的**偏好分析 + 多关键词并行 + 去重**思路：
+从本机最近播放（只存 `~/.local/share/novabeat/history.jsonl`，最多 200 条）统计艺人频次，
+生成 2–4 个关键词并行检索、去重近期听过的曲目，「换一批」轮换结果。**这是本地频次启发式，
+不是模型判断**，不读取红心歌单、不上传任何数据。
+
+### 三条硬边界
+
+1. **不内置凭证**。appId / privateKey / API Key 由你在网易云音乐开放平台入驻后自行配置；
+   App 不索取、不代申请、不回显、不写日志（日志脱敏规则覆盖 appId / privateKey / token 等）。
+2. **不调用 `ncm-cli play`**。CLI 会自己拉起 mpv / 内置播放器，和网页 `<audio>` 抢输出。
+   App 只取检索、歌词、状态与推荐词，播放复用已验证的网易云取流链路（按曲名+艺人反查数字 id）。
+3. **不执行 `npx skills add`**。那条命令是给支持 skills 的 **AI Agent** 装能力包
+   （`netease-music-cli` 执行层 / `netease-music-assistant` 决策层），不是 App 功能；
+   App 不安装、不加载、不执行第三方 Agent 技能。
+
+> 验证限制：本沙盒能读到 npm 元数据（`@music163/ncm-cli` 0.1.7，Node >= 18），但安装包
+> tarball 被网络策略拦为 403，**没真装成 CLI、也没真调过开放平台 API**。适配层按官方公开
+> 命令与输出样例编写，并做了 6 项纯逻辑自测；真实凭证、扫码、检索出声需在你自己的 Linux 上复验。
 
 ### 其他
 
@@ -107,7 +150,9 @@ src/com/novabeat/desktop/
   Netease.java   weapi 加密、搜索、双通道取流、在线歌词
   Bili.java      WBI、指纹、扫码、分 P、收藏夹、四档 playurl、候选排序、AVC 优先、403 预检
   Sources.java   本地库、声明式自定义音源、插件订阅、Subsonic、LRC 清洗、音频/视频下载
+  NcmCli.java    官方 ncm-cli 子进程调用、状态检测、JSON/human 双路解析、最近播放与本地启发式推荐
   Main.java      HttpServer 路由、聚合搜索、取流、静态资源、启动浏览器
+  SelfTest.java  纯逻辑自测（java -jar ... --self-test）
 web/             index.html / app.js / style.css（打进 jar）
 build.sh         编译 + 打 jar（有 javac 用 javac，否则走 jdk.compiler 模块入口）
 novabeat         启动器（顺带拉起 MPRIS 桥）
@@ -116,7 +161,7 @@ novabeat.desktop 桌面入口
 NOTICE.md        GPL-3.0 与 NeriPlayer 署名
 ```
 
-配置：`~/.config/novabeat/config.json`　缓存：`~/.local/share/novabeat/`
+配置：`~/.config/novabeat/config.json`（CLI 路径覆盖：`~/.config/novabeat/ncm-cli.path`）　缓存：`~/.local/share/novabeat/`
 下载：`~/Music/NovaBeat`、`~/Videos/NovaBeat`　日志：`~/.local/share/novabeat/logs/`
 
 ## 许可

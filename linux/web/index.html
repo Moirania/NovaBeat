@@ -30,6 +30,7 @@
         <h2 id="listTitle">本地音乐</h2>
         <div class="pane-actions">
           <button id="bvBtn" class="text-btn">BV / 收藏夹导入</button>
+          <button id="recommendBtn" class="text-btn">为你推荐 · CLI</button>
           <button id="refreshBtn" class="text-btn">刷新本地</button>
         </div>
       </div>
@@ -122,6 +123,24 @@
         <input type="file" id="customFile" accept=".json,.js,*/*" hidden></div>
       <div id="customList" class="mini-list"></div>
       <div id="importProgress" class="progress hidden"><div id="importBar"></div><span id="importText"></span></div>
+    </div>
+
+    <div class="group">
+      <div class="group-title">网易云 CLI（官方开放平台 · 可选）</div>
+      <div class="hint">App 把本机已装好的 <code>ncm-cli</code> 当作原子工具调用；不内置凭证、不代申请、不执行
+        <code>npx skills add</code>（那是给 AI Agent 装技能包的）。播放仍走 App 自己的取流链路，不让 CLI 抢播放器。</div>
+      <label>可执行文件路径（留空自动探测 PATH / 常见位置）</label>
+      <input id="ncmPath" placeholder="/usr/local/bin/ncm-cli">
+      <label>音源开关</label>
+      <label class="row"><input type="checkbox" id="ncmEnabled" checked> 在搜索里启用「网易云 CLI」chips</label>
+      <div class="row"><button id="ncmStatusBtn" class="btn-primary">检测状态</button></div>
+      <div id="ncmStatus" class="mini-list"></div>
+      <div class="hint">首次使用请在本机依次执行（需要 Node.js ≥ 18）：</div>
+      <pre style="font-size:11px;white-space:pre-wrap">npm install -g @music163/ncm-cli
+ncm-cli configure    # 开放平台入驻后配置 App ID / Private Key
+ncm-cli login        # 网易云 App 扫码授权
+npx skills add https://github.com/NetEase/skills   # 可选：给你的 AI Agent 装技能包</pre>
+      <div class="hint">开放平台入驻与 API Key 由你本人完成；App 只读取命令输出，凭据不写日志、不回显。</div>
     </div>
 
     <div class="group">

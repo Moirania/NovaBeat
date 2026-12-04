@@ -99,7 +99,11 @@ public final class Main {
                                 || k.endsWith("Cookie") || k.equals("pluginsUrl")
                                 || k.equals("serverUrl") || k.equals("serverUser")
                                 || k.equals("serverPass") || k.equals("videoAspect")
-                                || k.equals("localFolders")) Config.set(k, e.getValue());
+                                || k.equals("localFolders") || k.equals("ncmEnabled")
+                                || k.equals("ncmPath")) {
+                            Config.set(k, e.getValue());
+                            if (k.equals("ncmPath")) writeNcmPath(e.getValue());
+                        }
                     }
                     Log.i("CONFIG", "设置已更新");
                 }
@@ -113,6 +117,7 @@ public final class Main {
                         Core.obj("id", "bili", "label", "哔哩哔哩"),
                         Core.obj("id", "custom", "label", "自定义音源"),
                         Core.obj("id", "server", "label", "自建服务器"),
+                        Core.obj("id", "ncm", "label", "网易云 CLI"),
                         Core.obj("id", "plugin", "label", "插件（仅登记）")));
                 return;
             }
@@ -141,6 +146,15 @@ public final class Main {
                 Map<String, Object> st = Sources.DL.get(Core.param(ex, "id"));
                 Core.json(ex, 200, st == null ? Core.obj("state", "unknown") : st); return;
             }
+            if (p.equals("/api/ncm/status")) { Core.json(ex, 200, NcmCli.status()); return; }
+            if (p.equals("/api/ncm/recommend")) {
+                int rounds = Integer.parseInt(defaultIf(Core.param(ex, "rounds"), "0"));
+                Core.json(ex, 200, NcmCli.recommend(rounds)); return;
+            }
+            if (p.equals("/api/ncm/lyric")) {
+                String raw = NcmCli.lyric(Core.param(ex, "songId"));
+                Core.json(ex, 200, Core.obj("lines", Sources.parseLrc(raw), "raw", Sources.clean(raw))); return;
+            }
             if (p.equals("/api/logs")) { Core.text(ex, 200, "text/plain", Log.tail(400)); return; }
             if (p.equals("/api/logs/export")) {
                 String name = "NovaBeat-" + Core.VERSION + "-" + Core.nowStamp() + ".log";
@@ -148,7 +162,12 @@ public final class Main {
                 Core.text(ex, 200, "text/plain", Log.tail(4000)); return;
             }
             if (p.equals("/api/state")) {
-                if ("POST".equals(m)) { STATE = Json.map(Json.parse(Core.body(ex))); Core.json(ex, 200, STATE); return; }
+                if ("POST".equals(m)) {
+                    STATE = Json.map(Json.parse(Core.body(ex)));
+                    if (Boolean.TRUE.equals(STATE.get("playing")) && !Json.str(STATE.get("title")).isEmpty())
+                        NcmCli.record(Json.str(STATE.get("title")), Json.str(STATE.get("artist")));
+                    Core.json(ex, 200, STATE); return;
+                }
                 Core.json(ex, 200, STATE); return;
             }
             Core.json(ex, 404, Core.obj("error", "未知接口 " + p));
@@ -190,6 +209,7 @@ public final class Main {
         if (want.contains("bili")) { names.add("bili"); fs.add(POOL.submit(() -> Bili.search(q, page, 20))); }
         if (want.contains("custom")) { names.add("custom"); fs.add(POOL.submit(() -> Sources.customSearch(q))); }
         if (want.contains("server")) { names.add("server"); fs.add(POOL.submit(() -> Sources.serverSearch(q))); }
+        if (want.contains("ncm")) { names.add("ncm"); fs.add(POOL.submit(() -> NcmCli.search(q))); }
         // 本地曲目按标题过滤，离线也能搜
         if (want.contains("local")) {
             names.add("local");
@@ -245,6 +265,19 @@ public final class Main {
                 break;
             }
             case "netease": urls.addAll(Netease.resolveUrls(raw)); break;
+            case "ncm": {
+                // CLI 只给元数据；播放复用已验证的网易云取流链路，不让 CLI 自己拉起播放器
+                String title = Core.param(ex, "title"), artist = Core.param(ex, "artist");
+                String numeric = raw.matches("\\d+") ? raw : "";
+                if (numeric.isEmpty()) {
+                    List<Object> cand = Netease.search((title + " " + artist).trim(), 10);
+                    numeric = pickBestId(title, artist, cand);
+                    Log.d("NCM", "反查播放 id「" + title + "」→ " + (numeric.isEmpty() ? "未匹配" : numeric));
+                }
+                if (!numeric.isEmpty()) urls.addAll(Netease.resolveUrls(numeric));
+                extra.put("viaNeteaseId", numeric);
+                break;
+            }
             case "local": case "custom": case "server": case "file": urls.add(raw); break;
             default: Core.json(ex, 400, Core.obj("error", "未知音源 " + src)); return;
         }
@@ -292,6 +325,41 @@ public final class Main {
     private static void pluginImport(HttpExchange ex) throws IOException {
         Object o = Json.parse(Core.body(ex));
         Core.json(ex, 200, Sources.pluginImport(Json.atStr(o, "url")));
+    }
+    /** CLI 曲目反查网易云数字 id：完全一致 > 曲名包含 > 字符 bigram 相似度。 */
+    private static String pickBestId(String title, String artist, List<Object> cand) {
+        double best = 0; String id = "";
+        for (Object t : cand) {
+            String ct = Json.atStr(t, "title"), ca = Json.atStr(t, "artist");
+            double s = sim(title, ct);
+            if (!artist.isEmpty() && !ca.isEmpty() && (ca.contains(artist) || artist.contains(ca))) s += 0.12;
+            s = Math.min(1.0, s);
+            if (s > best) { best = s; id = Json.atStr(t, "rawId"); }
+        }
+        return best >= 0.45 ? id : "";
+    }
+    private static double sim(String a, String b) {
+        a = a.replaceAll("[【】\\[\\]()（）·:：,，\\s]", "").toLowerCase();
+        b = b.replaceAll("[【】\\[\\]()（）·:：,，\\s]", "").toLowerCase();
+        if (a.isEmpty() || b.isEmpty()) return 0;
+        if (a.equals(b)) return 1.0;
+        if (a.contains(b) || b.contains(a)) return 0.86;
+        Set<String> x = new HashSet<>(), y = new HashSet<>();
+        for (int i = 0; i + 1 < a.length(); i++) x.add(a.substring(i, i + 2));
+        for (int i = 0; i + 1 < b.length(); i++) y.add(b.substring(i, i + 2));
+        if (x.isEmpty() || y.isEmpty()) return a.equals(b) ? 1.0 : 0;
+        Set<String> inter = new HashSet<>(x); inter.retainAll(y);
+        Set<String> union = new HashSet<>(x); union.addAll(y);
+        return (double) inter.size() / union.size();
+    }
+    private static void writeNcmPath(Object v) {
+        try {
+            Files.createDirectories(Core.CONFIG_DIR);
+            Path f = Core.CONFIG_DIR.resolve("ncm-cli.path");
+            String s = Json.str(v).trim();
+            if (s.isEmpty()) Files.deleteIfExists(f);
+            else Files.writeString(f, s, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IOException e) { Log.w("NCM", "自定义路径写入失败 " + e); }
     }
     private static String defaultIf(String v, String d) { return v == null || v.isEmpty() ? d : v; }
 }

@@ -62,6 +62,27 @@ public final class SelfTest {
         check("upos 主站排到镜像前", ordered.get(0).contains("upos-"), ordered.get(0));
         check("BV 号正则", Bili.BV.matcher("BV1jF411m7jh").find(), "");
 
+        // 5b. ncm-cli 输出双路解析（官方公开样例，不需要真装 CLI）
+        String human = "1. 江南 - 林俊杰 [专辑: 第二天堂] 4:27\n"
+                + "2. 江南 (Live) - 林俊杰 [专辑: 2006就是俊杰世界巡回演唱会] 4:28\n"
+                + "无序号的杂讯行";
+        List<Object> hm = NcmCli.parseHuman(human);
+        check("ncm human 解析 2 行", hm.size() == 2, hm.size() + " 行");
+        check("ncm human 曲名/艺人", hm.size() == 2 && Json.atStr(hm.get(0), "title").equals("江南")
+                && Json.atStr(hm.get(0), "artist").equals("林俊杰"), hm.isEmpty() ? "" : Json.stringify(hm.get(0)));
+        check("ncm human 专辑与时长", hm.size() == 2 && Json.atStr(hm.get(0), "album").equals("第二天堂")
+                && Json.lng(Json.at(hm.get(0), "durationMs")) == 267000L,
+                hm.isEmpty() ? "" : String.valueOf(Json.at(hm.get(0), "durationMs")));
+        String js = "[{\"name\":\"兰亭序\",\"artists\":[{\"name\":\"周杰伦\"}],"
+                + "\"album\":{\"name\":\"魔杰座\"},\"encryptedId\":\"BF1E\",\"originalId\":\"12345\",\"duration\":252}]";
+        List<Object> jm = NcmCli.parseJson("提示: 正在检索\n" + js);
+        check("ncm JSON 带前缀也能解析", jm.size() == 1, jm.size() + " 行");
+        check("ncm JSON 字段映射", jm.size() == 1 && Json.atStr(jm.get(0), "artist").equals("周杰伦")
+                && Json.atStr(jm.get(0), "ncmOriginalId").equals("12345")
+                && Json.atStr(jm.get(0), "ncmEncryptedId").equals("BF1E"),
+                jm.isEmpty() ? "" : Json.stringify(jm.get(0)));
+        check("ncm 空输出不炸", NcmCli.parseHuman("").isEmpty() && NcmCli.parseJson("").isEmpty(), "");
+
         // 6. 工具
         check("md5", Http.md5("abc").equals("900150983cd24fb0d6963f7d28e17f72"), Http.md5("abc"));
         check("b64url 往返", "https://a/b?c=1".equals(Http.unb64url(Http.b64url("https://a/b?c=1"))), "");
