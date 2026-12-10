@@ -1,5 +1,0 @@
-build/
-test/
-dist/
-*.jar
-__pycache__/
