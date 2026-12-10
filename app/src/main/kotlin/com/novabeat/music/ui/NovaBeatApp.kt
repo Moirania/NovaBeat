@@ -81,6 +81,8 @@ import com.novabeat.music.ui.screens.QueueSheet
 import com.novabeat.music.ui.screens.SearchScreen
 import com.novabeat.music.ui.screens.SettingsSheet
 import com.novabeat.music.ui.screens.SponsorScreen
+import com.novabeat.music.ui.theme.LocalMotionLevel
+import com.novabeat.music.ui.theme.MotionLevel
 import com.novabeat.music.ui.theme.NovaBeatTheme
 
 private fun audioPermission() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
@@ -158,6 +160,7 @@ fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
         pureBlack = settings.pureBlack,
         reduceMotion = settings.reduceMotion,
     ) {
+        val motionReduced = LocalMotionLevel.current == MotionLevel.REDUCED
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             // 全屏播放页 / 搜索 / 详情 / 赞助 与主框架之间用容器转场。
             AnimatedContent(
@@ -170,7 +173,7 @@ fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
                     else -> "main"
                 },
                 transitionSpec = {
-                    if (settings.reduceMotion) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                    if (settings.reduceMotion || motionReduced) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                     else if (targetState in listOf("musicPlayer", "podcastPlayer", "search")) {
                         (slideInVertically(tween(400)) { it } + fadeIn(tween(300))) togetherWith fadeOut(tween(150))
                     } else {

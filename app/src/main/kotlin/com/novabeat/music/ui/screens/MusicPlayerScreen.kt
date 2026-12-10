@@ -13,6 +13,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import com.novabeat.music.ui.theme.LocalMotionLevel
+import com.novabeat.music.ui.theme.MotionLevel
+import com.novabeat.music.ui.theme.motionSpatial
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -365,10 +368,11 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
             Spacer(Modifier.height(gap * 0.6f))
 
             // 换样式时做淡入淡出过渡；减弱动效下退化为即时替换。
+            val seekMotionReduced = LocalMotionLevel.current == MotionLevel.REDUCED
             AnimatedContent(
                 targetState = settings.seekStyle,
                 transitionSpec = {
-                    if (settings.reduceMotion)
+                    if (settings.reduceMotion || seekMotionReduced)
                         fadeIn(tween<Float>(0)) togetherWith fadeOut(tween<Float>(0))
                     else fadeIn(tween<Float>(220)) togetherWith fadeOut(tween<Float>(220))
                 },
@@ -382,7 +386,7 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                     onSeek = { vm.seekTo(it.toLong()); preview = null },
                     modifier = Modifier.fillMaxWidth(),
                     playing = vm.isPlaying,
-                    reduceMotion = settings.reduceMotion,
+                    reduceMotion = settings.reduceMotion || seekMotionReduced,
                 )
             }
             // 播放失败时给一个真正能点的入口，而不是只留一句「正在尝试自动换源」。
@@ -415,11 +419,20 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                 }
                 IconButton(onClick = { vm.prev() }) { Icon(Icons.Filled.SkipPrevious, contentDescription = "上一首") }
                 val shape = morphPlayShape(vm.isPlaying)
+                // 空间属性用官方 spatial spec；只缩图标不动 68dp 点击区（手册 7.2）。
+                // 静态仍由 Play/Pause 图标 + 形状表达状态（手册 6.6-7）。
+                val iconScale by animateFloatAsState(
+                    targetValue = if (vm.isPlaying) 1f else 0.92f,
+                    animationSpec = motionSpatial<Float>(), label = "playIconScale",
+                )
                 Box(Modifier.size(68.dp).clip(shape).background(MaterialTheme.colorScheme.primary)
                     .clickable(role = Role.Button) { vm.togglePlay() }, contentAlignment = Alignment.Center) {
                     Icon(if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (vm.isPlaying) "暂停" else "播放",
-                        tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(32.dp))
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(32.dp).graphicsLayer {
+                            scaleX = iconScale; scaleY = iconScale
+                        })
                 }
                 IconButton(onClick = { vm.next() }) { Icon(Icons.Filled.SkipNext, contentDescription = "下一首") }
                 IconButton(onClick = {

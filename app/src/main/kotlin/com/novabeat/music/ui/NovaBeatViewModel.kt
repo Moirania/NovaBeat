@@ -455,16 +455,19 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 val found = if (cfg.customPoolEnabled) {
                     val imported = parsePoolTracks(cfg.customPoolTracksJson)
                     val words = cfg.customPoolKeywords.lines().map { it.trim() }
-                        .filter { it.length >= 2 }.take(6).ifEmpty { listOf(word) }
+                        .filter { it.length >= 2 }.take(3).ifEmpty { listOf(word) }
                     val sources = cfg.customPoolSources.mapNotNull {
                         runCatching { MusicSource.valueOf(it) }.getOrNull()
                     }.ifEmpty { listOf(MusicSource.NETEASE, MusicSource.BILIBILI) }
+                    val poolSem = Semaphore(3)
                     val searched = coroutineScope {
                         words.flatMap { w -> sources.map { src -> w to src } }.map { (w, src) ->
                             async {
-                                withTimeoutOrNull(8_000) {
-                                    runCatching { music.search(src, w, cfg) }.getOrDefault(emptyList())
-                                }.orEmpty()
+                                poolSem.withPermit {
+                                    withTimeoutOrNull(8_000) {
+                                        runCatching { music.search(src, w, cfg) }.getOrDefault(emptyList())
+                                    }.orEmpty()
+                                }
                             }
                         }.awaitAll()
                     }.flatten()
@@ -473,11 +476,16 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                     (imported + searched + local).distinctBy { it.id }
                 } else {
                     // 默认：进首页自动检索，再把直链预先取好，点一下直接出声。
-                    if (hasSearchPlugin) withTimeoutOrNull(13_000) {
+                    val fromPlugins = if (hasSearchPlugin) withTimeoutOrNull(8_000) {
                         runCatching { mfApi.search(word) }.getOrDefault(emptyList())
-                    }.orEmpty() else withTimeoutOrNull(10_000) {
-                        runCatching { music.search(null, word, cfg) }.getOrDefault(emptyList())
-                    }.orEmpty()
+                    }.orEmpty() else emptyList()
+                    // 12 个插件全超时/全 0 条时别让推荐池空着：回落到已验证的内置音源。
+                    if (fromPlugins.isNotEmpty()) fromPlugins else {
+                        AppLog.i("SEARCH", "插件检索 0 条，回落内置音源：$word")
+                        withTimeoutOrNull(8_000) {
+                            runCatching { music.search(null, word, cfg) }.getOrDefault(emptyList())
+                        }.orEmpty()
+                    }
                 }
                 // 预取上限随推荐条数放大，但并发限 6，避免一次打出上百个请求被限流。
                 // 上限从 90 收到 40，并发从 6 降到 3：上一版 30 首推荐会在启动 8 秒内
@@ -519,10 +527,16 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 重新装载已保存的插件，补全 methods / platform，顺手预热 WebView。 */
+    private var mfStartupChecked = false
     private suspend fun refreshMfPlugins() {
+        if (mfStartupChecked) return
+        mfStartupChecked = true
         val all = withContext(Dispatchers.IO) { mfStore.all() }
-        AppLog.i("MF", "启动检查 ${all.size} 个已存插件")
-        all.filter { it.enabled }.forEach { p ->
+        // 日志里同一批 12 个插件在冷启动被装载两遍（search 路径 + 启动检查），
+        // methods 已完整的无需再跑一遍 WebView；suno 也会因此白打一次 503 请求。
+        val stale = all.filter { it.enabled && it.methods.isEmpty() }
+        AppLog.i("MF", "启动检查 ${all.size} 个已存插件，需补全 ${stale.size} 个")
+        stale.forEach { p ->
             val script = withContext(Dispatchers.IO) { mfStore.script(p.id) }.orEmpty()
             if (script.isBlank()) return@forEach
             val r = runCatching { mfHost.load(p.id, script, timeoutMs = 10_000) }.getOrNull()
@@ -1424,6 +1438,14 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     /** 播放报 Source error / 403 / 404 时，自动按曲名换一批备用链接重试一次。 */
     private fun handlePlaybackError(message: String) {
         val track = currentTrack
+        // 本地文件失败只能靠重新授权/重新扫描恢复，按曲名去网上换源只会播成另一首歌。
+        if (track != null && (track.isLocal || track.source == MusicSource.LOCAL)) {
+            playbackError = "本地文件无法读取：可能已被移动/删除，或文件夹授权已失效"
+            snack = "本地文件读不到：去设置重新授权文件夹，或在音乐库点「扫描本地」"
+            service?.resetAfterError()
+            AppLog.w(AppLog.Tag.PLAYBACK, "本地播放失败，不按曲名换源：${track.id}")
+            return
+        }
         val retryable = message.contains("播放失败", false) ||
             message.contains("音源拒绝", false) || message.contains("失效", false) ||
             message.contains("403", false) || message.contains("404", false) ||
@@ -1515,7 +1537,11 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         fallbackTried.remove(track.id)
         playbackError = null
         AppLog.i("PLAYBACK", "用户手动重试 ${track.id}")
-        playTrack(track.copy(url = ""), queue, preserveRepeat = true)
+        // 本地曲目必须保留原 URI：清空会走网络解析通道按曲名搜歌，
+        // 把「鱼」换成 21 条网络候选，既货不对板也依旧无声。
+        val retry = if (track.isLocal || track.source == MusicSource.LOCAL) track
+        else track.copy(url = "")
+        playTrack(retry, queue, preserveRepeat = true)
     }
 
     // ---- 音乐播放 ----
@@ -1536,6 +1562,26 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
                 val r = if (fromRecommend) RepeatMode.OFF else RepeatMode.ALL
                 repeat = r
                 service?.setRepeat(r)
+            }
+            // 本地文件：URI 本身就是播放源，绝不进四通道网络解析，也不查坏链缓存。
+            // 这是「本地音乐无法播放」的第二处根因（第一处在 PlaybackService.play）。
+            if (track.isLocal || track.source == MusicSource.LOCAL) {
+                val localUrl = track.url.trim()
+                if (localUrl.isNotBlank() &&
+                    (localUrl.startsWith("content://") || localUrl.startsWith("file://"))) {
+                    queue = list.ifEmpty { listOf(track) }
+                    queueIndex = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                    currentEpisode = null
+                    resolvedCache.remove(track.id)
+                    failedUrls.remove(localUrl)
+                    startPlayback(track, listOf(localUrl))
+                    AppLog.i(AppLog.Tag.PLAYBACK, "本地直链起播：${track.id}")
+                    return@launch
+                }
+                playbackError = "本地文件位置已失效，请重新扫描音乐库或重新授权文件夹"
+                snack = playbackError
+                AppLog.w(AppLog.Tag.PLAYBACK, "本地曲目缺少可用 URI：${track.id}")
+                return@launch
             }
             queue = list.ifEmpty { listOf(track) }
             queueIndex = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)

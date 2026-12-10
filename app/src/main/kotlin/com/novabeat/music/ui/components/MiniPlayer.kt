@@ -1,5 +1,6 @@
 package com.novabeat.music.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -25,12 +26,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.novabeat.music.core.model.Episode
 import com.novabeat.music.core.model.Track
 import com.novabeat.music.ui.theme.CardShape
+import com.novabeat.music.ui.theme.motionSpatial
 import kotlinx.coroutines.flow.StateFlow
 
 /** 全局迷你播放器：进度条与胶囊共用同一个圆角裁剪，不再出现方角进度条戳出圆角。 */
@@ -87,10 +90,17 @@ fun MiniPlayer(
                         maxLines = 1,
                     )
                 }
+                val iconScale by animateFloatAsState(
+                    targetValue = if (playing) 1f else 0.92f,
+                    animationSpec = motionSpatial<Float>(), label = "miniPlayIconScale",
+                )
                 IconButton(onClick = onToggle) {
                     Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (playing) "暂停" else "播放",
-                        tint = MaterialTheme.colorScheme.primary)
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = iconScale; scaleY = iconScale
+                        })
                 }
                 IconButton(onClick = onNext) {
                     Icon(Icons.Filled.SkipNext, contentDescription = "下一首")

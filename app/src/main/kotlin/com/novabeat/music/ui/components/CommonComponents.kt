@@ -39,7 +39,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +63,9 @@ import com.novabeat.music.core.model.Track
 import com.novabeat.music.core.model.asClock
 import com.novabeat.music.ui.theme.CardShape
 import com.novabeat.music.ui.theme.HeroShape
+import com.novabeat.music.ui.theme.LocalMotionLevel
+import com.novabeat.music.ui.theme.MotionLevel
+import com.novabeat.music.ui.theme.motionSpatial
 
 @Composable
 fun Artwork(
@@ -205,20 +210,27 @@ fun WrapRow(
 @Composable
 fun CookieLoadingGlyph(size: Dp = 54.dp) {
     val context = LocalContext.current
-    val reduced = remember {
+    val sysReduced = remember {
         Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     }
+    // 旧版 reduced 时只是不旋转，infinite transition 仍每帧重组 → 低内存设备白掉帧。
+    // 手册 6.6-6「避免持续循环」、6.7「减少动态效果」：降级直接给静态 State。
+    val reduced = sysReduced || LocalMotionLevel.current == MotionLevel.REDUCED
     val infinite = rememberInfiniteTransition(label = "cookie")
-    val phase by infinite.animateFloat(
+    val phaseState: State<Float> = if (reduced) remember { mutableStateOf(0.5f) }
+    else infinite.animateFloat(
         0f, 1f,
         infiniteRepeatable(tween(1250, easing = FastOutSlowInEasing), RepeatMode.Restart),
         label = "cookiePhase",
     )
-    val turn by infinite.animateFloat(
+    val turnState: State<Float> = if (reduced) remember { mutableStateOf(0f) }
+    else infinite.animateFloat(
         0f, 360f,
         infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
         label = "cookieTurn",
     )
+    val phase by phaseState
+    val turn by turnState
     val colors = listOf(
         MaterialTheme.colorScheme.primary,
         MaterialTheme.colorScheme.tertiary,
@@ -285,7 +297,8 @@ fun QuickActionGroup(labels: List<String>, onSelect: (Int) -> Unit) {
 fun morphPlayShape(playing: Boolean): Shape {
     val radius by animateDpAsState(
         targetValue = if (playing) 28.dp else 40.dp,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec<Dp>(),
+        // 空间形状变化走统一令牌：降级时 snap，静态形状仍区分播放/暂停。
+        animationSpec = motionSpatial<Dp>(),
         label = "playShapeMorph",
     )
     return RoundedCornerShape(radius)

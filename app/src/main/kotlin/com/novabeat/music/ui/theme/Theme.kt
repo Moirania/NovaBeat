@@ -13,6 +13,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
@@ -140,7 +141,9 @@ fun NovaBeatTheme(
         } else schemeFromSeed(seed, darkTheme, pureBlack)
     }
 
-    val spec = if (reduceMotion) snap<Color>() else tween<Color>(420)
+    // 用户设置 + 系统「移除动画」+ 低内存设备统一降级（手册 6.7 / 10.6）。
+    val level = rememberMotionLevel(reduceMotion)
+    val spec = if (level == MotionLevel.REDUCED) snap<Color>() else tween<Color>(420)
     val primary by animateColorAsState(target.primary, spec, label = "primary")
     val onPrimary by animateColorAsState(target.onPrimary, spec, label = "onPrimary")
     val primaryContainer by animateColorAsState(target.primaryContainer, spec, label = "primaryContainer")
@@ -158,11 +161,15 @@ fun NovaBeatTheme(
         onSurface = onSurface, surfaceContainer = surfaceContainer, outline = outline,
     )
 
-    MaterialExpressiveTheme(
-        colorScheme = scheme,
-        motionScheme = MotionScheme.expressive(),
-        typography = AppTypography,
-        shapes = AppShapes,
-        content = content,
-    )
+    // 官方 MotionScheme 保留 expressive；降级由 LocalMotionLevel 让每个组件
+    // 把 spec 换成 snap()，不替换成未经核验的主题 API。
+    CompositionLocalProvider(LocalMotionLevel provides level) {
+        MaterialExpressiveTheme(
+            colorScheme = scheme,
+            motionScheme = MotionScheme.expressive(),
+            typography = AppTypography,
+            shapes = AppShapes,
+            content = content,
+        )
+    }
 }

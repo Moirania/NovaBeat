@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
@@ -147,7 +148,11 @@ fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                 WrapRow(horizontalGap = 8.dp, verticalGap = 8.dp) {
                     SearchTarget.entries.forEach { t ->
                         FilterChip(selected = vm.searchTarget == t, onClick = { vm.chooseSearchTarget(t) },
-                            label = { Text(t.label, style = chipTone, maxLines = 1) })
+                            label = { Text(t.label, style = chipTone, maxLines = 1) },
+                            leadingIcon = {
+                                if (vm.searchTarget == t) Icon(Icons.Filled.Check,
+                                    contentDescription = "已选中", modifier = Modifier.size(16.dp))
+                            })
                     }
                 }
             }
@@ -160,7 +165,11 @@ fun SearchScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                     MusicSource.entries.forEach { s ->
                         FilterChip(selected = vm.selectedSource == s,
                             onClick = { vm.setSource(if (vm.selectedSource == s) null else s) },
-                            label = { Text(s.label, style = chipTone, maxLines = 1) })
+                            label = { Text(s.label, style = chipTone, maxLines = 1) },
+                            leadingIcon = {
+                                if (vm.selectedSource == s) Icon(Icons.Filled.Check,
+                                    contentDescription = "已选中", modifier = Modifier.size(16.dp))
+                            })
                     }
                 }
             }

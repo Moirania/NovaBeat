@@ -447,21 +447,35 @@ class PlaybackService : Service() {
         if (pairMode) pairCandidates.take(pairIndex + 1).flatMap { listOf(it.first, it.second) }
         else candidates.take(candidateIndex + 1).map { it }
 
+    /** 本地文件交给 DefaultDataSource 的 Content/File 分支，不走网络候选生成。 */
+    private fun isLocalUri(u: String): Boolean =
+        u.startsWith("content://") || u.startsWith("file://")
+
     fun play(item: PlayItem, urls: List<String>) {
         AppLog.i(AppLog.Tag.PLAYBACK, "play() ${item.title}，传入 ${urls.size} 条地址")
         pairMode = false
         pairCandidates = emptyList()
         _videoRatio.value = null
-        val base = urls.map { Http.playable(it) }
-            .filter { it.startsWith("http") }.distinct()
-        // 上游同款排序：upos 主站优先、bilivideo 次之、第三方镜像最后。
-        val ordered = if (base.size > 1 && base.all { isBiliStreamUrl(it) })
-            prioritizeBiliStreamUrls(base.first(), base.drop(1)) else base
-        candidates = ordered.flatMap { u ->
-            // https 优先：明文直链在 Android 9+ 常被拦截，先试 https 能省一次超时等待。
-            listOfNotNull(Http.httpsVariant(u) ?: u, u)
-        }.filter { it.startsWith("http") || it.startsWith("content://") || it.startsWith("file://") }
+        val cleaned = urls.map { Http.playable(it) }
+            .filter { it.isNotBlank() && (it.startsWith("http") || isLocalUri(it)) }
             .distinct()
+        // 根因修复：旧实现 base = ...filter { startsWith("http") }，把 content:// / file://
+        // 全部丢掉，后面那层允许本地 scheme 的 filter 形同虚设 → 本地音乐点了没声音，
+        // 换源又按曲名去搜网络，日志里就出现「本地曲目传入 21 条候选」。
+        val local = cleaned.filter { isLocalUri(it) }
+        if (local.isNotEmpty()) {
+            candidates = local
+            AppLog.i(AppLog.Tag.PLAYBACK, "本地文件直播 ${local.size} 条（跳过网络候选生成）")
+        } else {
+            val base = cleaned.filter { it.startsWith("http") }
+            // 上游同款排序：upos 主站优先、bilivideo 次之、第三方镜像最后。
+            val ordered = if (base.size > 1 && base.all { isBiliStreamUrl(it) })
+                prioritizeBiliStreamUrls(base.first(), base.drop(1)) else base
+            candidates = ordered.flatMap { u ->
+                // https 优先：明文直链在 Android 9+ 常被拦截，先试 https 能省一次超时等待。
+                listOfNotNull(Http.httpsVariant(u) ?: u, u)
+            }.filter { it.startsWith("http") }.distinct()
+        }
         if (candidates.isEmpty()) {
             _errors.value = "这首暂时取不到播放链接。版权受限或接口不可用时，切换音源或填写 Cookie 试试"
             return
@@ -498,8 +512,10 @@ class PlaybackService : Service() {
 
     /** 并发短探测：只把 200/206 的直链留下，按响应耗时排序。 */
     private suspend fun probeUrls(urls: List<String>): List<String> = coroutineScope {
-        if (urls.isEmpty()) return@coroutineScope emptyList()
-        urls.map { u -> async {
+        // OkHttp 只接受 http/https；本地 URI 交给系统 DataSource，不参与网络预检。
+        val http = urls.filter { it.startsWith("http") }
+        if (http.isEmpty()) return@coroutineScope emptyList()
+        http.map { u -> async {
             val t0 = System.currentTimeMillis()
             val code = runCatching {
                 val req = Request.Builder().url(u).get().apply {
