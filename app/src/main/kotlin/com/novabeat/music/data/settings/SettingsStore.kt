@@ -67,6 +67,14 @@ data class UserSettings(
     val videoAspect: VideoAspect = VideoAspect.AUTO,  // 自适应（横 16:9 / 竖屏自动）/ 铺满裁剪
     // 流体云 / 灵动岛：把标准媒体会话与通知元数据补到最完整，供各厂商系统侧胶囊读取。
     val liveCapsule: Boolean = true,
+    // 播放页快捷按钮栏：整行隐藏、显示位置、逐项勾选与顺序（存 id，逗号分隔）。
+    val actionBarVisible: Boolean = true,
+    val actionBarSlot: String = "BOTTOM",
+    val actionBarItems: String = "download,playlist,volume,output,speed,queue,more",
+    // 自定义歌词字体（应用私有目录里的 .ttf / .otf）。
+    val lyricFontPath: String = "",
+    val lyricFontName: String = "",
+    val lyricSeekOnTap: Boolean = true,
 )
 
 class SettingsStore(private val context: Context) {
@@ -109,6 +117,12 @@ class SettingsStore(private val context: Context) {
         val BILI_VIDEO_MODE = booleanPreferencesKey("bili_video_mode")
         val VIDEO_ASPECT = stringPreferencesKey("video_aspect")
         val LIVE_CAPSULE = booleanPreferencesKey("live_capsule")
+        val ACTION_BAR_VISIBLE = booleanPreferencesKey("action_bar_visible")
+        val ACTION_BAR_SLOT = stringPreferencesKey("action_bar_slot")
+        val ACTION_BAR_ITEMS = stringPreferencesKey("action_bar_items")
+        val LYRIC_FONT_PATH = stringPreferencesKey("lyric_font_path")
+        val LYRIC_FONT_NAME = stringPreferencesKey("lyric_font_name")
+        val LYRIC_SEEK_ON_TAP = booleanPreferencesKey("lyric_seek_on_tap")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { p ->
@@ -158,6 +172,12 @@ class SettingsStore(private val context: Context) {
             videoAspect = runCatching { VideoAspect.valueOf(p[Keys.VIDEO_ASPECT] ?: VideoAspect.AUTO.name) }
                 .getOrDefault(VideoAspect.AUTO),
             liveCapsule = p[Keys.LIVE_CAPSULE] ?: true,
+            actionBarVisible = p[Keys.ACTION_BAR_VISIBLE] ?: true,
+            actionBarSlot = p[Keys.ACTION_BAR_SLOT] ?: "BOTTOM",
+            actionBarItems = p[Keys.ACTION_BAR_ITEMS] ?: "download,playlist,volume,output,speed,queue,more",
+            lyricFontPath = p[Keys.LYRIC_FONT_PATH].orEmpty(),
+            lyricFontName = p[Keys.LYRIC_FONT_NAME].orEmpty(),
+            lyricSeekOnTap = p[Keys.LYRIC_SEEK_ON_TAP] ?: true,
         )
     }
 
@@ -203,6 +223,14 @@ class SettingsStore(private val context: Context) {
     suspend fun setBiliVideoMode(v: Boolean) = edit { it[Keys.BILI_VIDEO_MODE] = v }
     suspend fun setVideoAspect(v: VideoAspect) = edit { it[Keys.VIDEO_ASPECT] = v.name }
     suspend fun setLiveCapsule(v: Boolean) = edit { it[Keys.LIVE_CAPSULE] = v }
+    suspend fun setActionBarVisible(v: Boolean) = edit { it[Keys.ACTION_BAR_VISIBLE] = v }
+    suspend fun setActionBarSlot(v: String) = edit { it[Keys.ACTION_BAR_SLOT] = v }
+    suspend fun setActionBarItems(v: String) = edit { it[Keys.ACTION_BAR_ITEMS] = v }
+    suspend fun setLyricFont(path: String, name: String) = edit {
+        it[Keys.LYRIC_FONT_PATH] = path
+        it[Keys.LYRIC_FONT_NAME] = name
+    }
+    suspend fun setLyricSeekOnTap(v: Boolean) = edit { it[Keys.LYRIC_SEEK_ON_TAP] = v }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit { block(it) }

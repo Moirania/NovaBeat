@@ -24,10 +24,11 @@ import java.io.StringReader
  */
 object LyricParser {
 
-    fun parse(raw: String, durationMs: Long = 0L): LyricDocument {
+    fun parse(raw: String, durationMs: Long = 0L, hint: String = ""): LyricDocument {
         if (raw.isBlank()) return LyricDocument(LyricFormat.PLAIN, emptyList(), raw)
         val t = raw.trimStart()
-        val isTtml = t.startsWith("<") && (t.contains("<tt", true) || t.contains("xmlns", true))
+        val isTtml = hint.lowercase().endsWith(".ttml") ||
+            (t.startsWith("<") && (t.contains("<tt", true) || t.contains("xmlns", true)))
         // 非 TTML 一律先清洗正文里的全角括号音译块，再进入 LRC / 纯文本解析。
         // 放在入口而不是各行，是为了让 LyricDocument.raw 与复制、保存的歌词一致。
         val text = if (isTtml) raw else LyricSanitizer.clean(raw)

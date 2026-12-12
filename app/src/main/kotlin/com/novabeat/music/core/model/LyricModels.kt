@@ -1,7 +1,7 @@
 package com.novabeat.music.core.model
 
-/** 歌词来源格式。 */
-enum class LyricFormat { LRC, TTML, PLAIN }
+/** 歌词来源格式。导入 / 导出共用一套枚举，见 LyricFormats。 */
+enum class LyricFormat { LRC, TTML, VTT, QRC, YRC, KRC, PLAIN }
 
 /** 用户可选的歌词水平对齐。 */
 enum class LyricAlign { START, CENTER, END }

@@ -1,6 +1,8 @@
 package com.novabeat.music.ui.screens
 
 import android.content.Context
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.view.SurfaceView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
@@ -100,16 +102,22 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.novabeat.music.core.model.LyricAlign
 import com.novabeat.music.core.model.LyricAnimation
+import com.novabeat.music.core.model.ActionBarSlot
 import com.novabeat.music.core.model.LyricDocument
+import com.novabeat.music.core.model.LyricFormat
+import com.novabeat.music.core.model.PlayerAction
+import com.novabeat.music.core.model.PlayerActionBarConfig
 import com.novabeat.music.core.model.RepeatMode
 import com.novabeat.music.core.model.asClock
-import com.novabeat.music.data.lyrics.LyricParser
+import com.novabeat.music.data.lyrics.LyricFormats
+import com.novabeat.music.data.settings.FontManager
 import com.novabeat.music.data.settings.LyricLayout
 import com.novabeat.music.ui.NovaBeatViewModel
 import com.novabeat.music.ui.components.Artwork
@@ -134,8 +142,11 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
     var downloadChoice by remember { mutableStateOf(false) }
     var actionText by remember { mutableStateOf<String?>(null) }
     var separatePane by remember { mutableStateOf(false) } // false=封面, true=歌词
+    var exportFormatOpen by remember { mutableStateOf(false) }
+    var pendingLyricText by remember { mutableStateOf("") }
+    var pendingLyricName by remember { mutableStateOf("lyrics.lrc") }
 
-    val doc = remember(vm.lyrics, duration) { LyricParser.parse(vm.lyrics, duration) }
+    val doc = remember(vm.lyrics, duration) { LyricFormats.parse(vm.lyrics, duration) }
     val active = doc.activeIndex(pos, if (doc.lines.isEmpty()) -1 else 0)
     val listState = rememberLazyListState()
     val separate = settings.lyricLayout == LyricLayout.SEPARATE
@@ -143,26 +154,53 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
     val wordSync = settings.lyricAnimation == LyricAnimation.WORD ||
         settings.lyricAnimation == LyricAnimation.KARAOKE
 
-    // SAF：导入 LRC / TTML / 纯文本歌词。
+    // SAF：导入 LRC / TTML / VTT / QRC / YRC / KRC / 纯文本歌词。
     val importLyric = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         val text = runCatching {
             context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
         }.getOrDefault("")
-        track?.let { vm.importLyric(it.id, text, uri.lastPathSegment.orEmpty()) }
+        var displayName = uri.lastPathSegment.orEmpty()
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val n = c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
+                    if (!n.isNullOrBlank()) displayName = n
+                }
+            }
+        }
+        track?.let { vm.importLyric(it.id, text, displayName) }
     }
     // SAF：导入封面图片。
     val importCover = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         track?.let { vm.setCoverOverride(it.id, uri) }
     }
-    // SAF：把当前歌词保存成文件（用户自己选位置与文件名）。
-    val saveLyric = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+    // SAF：导出当前歌词。旧版用 text/plain，DocumentsUI 会按 MIME 给 "xxx.lrc" 追加 .txt，
+    // 于是得到 .lrc.txt。改用 octet-stream 不推断扩展名，写完再校正一次显示名兜底。
+    val saveLyric = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         runCatching {
-            context.contentResolver.openOutputStream(uri)?.use { it.write(vm.lyrics.toByteArray(Charsets.UTF_8)) }
-            vm.notify("歌词已保存")
+            context.contentResolver.openOutputStream(uri)?.use { it.write(pendingLyricText.toByteArray(Charsets.UTF_8)) }
+            // 部分厂商 DocumentsUI 仍可能补后缀；provider 支持重命名时改回目标名。
+            runCatching {
+                val actual = context.contentResolver.query(
+                    uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null
+                }
+                if (!actual.isNullOrBlank() && actual != pendingLyricName) {
+                    DocumentsContract.renameDocument(context.contentResolver, uri, pendingLyricName)
+                }
+            }
+            vm.notify("歌词已保存：${pendingLyricName}")
         }.onFailure { vm.notify("保存失败：${it.message.orEmpty()}") }
+    }
+
+    fun exportAs(format: LyricFormat) {
+        pendingLyricText = LyricFormats.export(doc, format)
+        pendingLyricName = LyricFormats.fileName(track?.title ?: "lyrics", format)
+        saveLyric.launch(pendingLyricName)
     }
 
     LaunchedEffect(active, showLyricsPane, doc, settings.lyricScrollMs) {
@@ -195,18 +233,25 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
         val gap = (maxHeight * 0.010f).coerceIn(4.dp, 12.dp)
         val narrow = maxWidth < 380.dp
         // 分开模式字号显著放大，解决「歌词太小、上面太空」。
-        val lyricBody = when {
+        // 自定义字体只作用于歌词正文与高亮行，不动主题排版字阶。
+        val lyricFontFamily: FontFamily? = remember(settings.lyricFontPath) {
+            FontManager.typeface(settings.lyricFontPath)?.let { runCatching { FontFamily(it) }.getOrNull() }
+        }
+        val lyricBody = (when {
             separate && !narrow -> MaterialTheme.typography.titleLarge
             separate -> MaterialTheme.typography.titleMedium
             narrow -> MaterialTheme.typography.bodySmall
             else -> MaterialTheme.typography.bodyMedium
-        }
-        val lyricActive = when {
+        }).let { if (lyricFontFamily != null) it.copy(fontFamily = lyricFontFamily) else it }
+        val lyricActive = (when {
             separate && !narrow -> MaterialTheme.typography.headlineSmallEmphasized
             separate -> MaterialTheme.typography.titleLargeEmphasized
             narrow -> MaterialTheme.typography.titleSmall
             else -> MaterialTheme.typography.titleMediumEmphasized
-        }
+        }).let { if (lyricFontFamily != null) it.copy(fontFamily = lyricFontFamily) else it }
+        val actionItems = PlayerActionBarConfig.parse(settings.actionBarItems)
+        val actionSlot = PlayerActionBarConfig.slot(settings.actionBarSlot)
+        val showActionBar = settings.actionBarVisible && actionItems.isNotEmpty()
         val cover = vm.effectiveCover(track, settings.hideCover)
         val hasCover = cover.isNotBlank()
 
@@ -222,6 +267,85 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
         // 不再把所有内容塞进一根竖列导致底部按钮被高度裁掉；竖屏保持原来的单列。
         val landscape = maxWidth > maxHeight * 1.15f
         val controlWidth = minOf(maxWidth * 0.42f, 360.dp)
+
+        // 可配置快捷按钮栏：勾选哪些按钮、按勾选顺序排列、整行可隐藏、位置可换。
+        val actionBar: @Composable () -> Unit = {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                actionItems.forEach { action ->
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        when (action) {
+                            PlayerAction.DOWNLOAD -> {
+                                // B站曲目给「音频 / 视频」二选一；其他音源直接下音频。
+                                EqualAction(Modifier.fillMaxWidth(), Icons.Filled.Download, "下载") {
+                                    if (track != null && track.source == MusicSource.BILIBILI) downloadChoice = true
+                                    else track?.let { vm.downloadTrack(it) }
+                                }
+                                DropdownMenu(expanded = downloadChoice, onDismissRequest = { downloadChoice = false }) {
+                                    DropdownMenuItem(text = { Text("下载音频（只存声音）") },
+                                        leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
+                                        onClick = { downloadChoice = false; track?.let { vm.downloadTrack(it, DownloadMode.AUDIO) } })
+                                    DropdownMenuItem(text = { Text("下载视频（含画面）") },
+                                        leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
+                                        onClick = { downloadChoice = false; track?.let { vm.downloadTrack(it, DownloadMode.VIDEO) } })
+                                }
+                            }
+                            PlayerAction.PLAYLIST -> EqualAction(Modifier.fillMaxWidth(), Icons.Filled.PlaylistAdd, "加入歌单") {
+                                if (track != null) vm.openAddToPlaylist()
+                            }
+                            PlayerAction.VOLUME -> EqualAction(Modifier.fillMaxWidth(), Icons.Filled.VolumeUp, "音量") { vm.openVolume() }
+                            PlayerAction.OUTPUT -> EqualAction(Modifier.fillMaxWidth(), Icons.Filled.Devices, "输出设备") { vm.openOutput() }
+                            PlayerAction.SPEED -> {
+                                IconButton(onClick = { speedOpen = true }) {
+                                    Text(formatSpeed(vm.speed), style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                                }
+                                DropdownMenu(expanded = speedOpen, onDismissRequest = { speedOpen = false }) {
+                                    listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f).forEach { v ->
+                                        DropdownMenuItem(text = { Text(formatSpeed(v)) },
+                                            onClick = { vm.changeSpeed(v); speedOpen = false })
+                                    }
+                                }
+                            }
+                            PlayerAction.QUEUE -> EqualAction(Modifier.fillMaxWidth(), Icons.Filled.QueueMusic, "播放队列") { vm.toggleQueue() }
+                            PlayerAction.MORE -> {
+                                IconButton(onClick = { moreOpen = true }) {
+                                    Icon(Icons.Filled.MoreHoriz, contentDescription = "更多歌词与封面操作")
+                                }
+                                DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                                    DropdownMenuItem(text = { Text("导入歌词文件（LRC / TTML / VTT / QRC / YRC / KRC）") },
+                                        leadingIcon = { Icon(Icons.Filled.AttachFile, contentDescription = null) },
+                                        onClick = { moreOpen = false; importLyric.launch(LyricFormats.IMPORT_MIMES) })
+                                    DropdownMenuItem(text = { Text("手动编辑 / 振假名标注") },
+                                        leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                                        onClick = { moreOpen = false; vm.openLyricEditor() })
+                                    DropdownMenuItem(text = { Text("复制当前歌词") },
+                                        leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
+                                        onClick = { moreOpen = false; vm.copyText(vm.lyrics) })
+                                    if (track?.source == MusicSource.BILIBILI) {
+                                        DropdownMenuItem(text = { Text("下载 B站视频（含画面）") },
+                                            leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
+                                            onClick = { moreOpen = false; track?.let { vm.downloadTrack(it, DownloadMode.VIDEO) } })
+                                    }
+                                    DropdownMenuItem(text = { Text("保存歌词到文件（选格式）") },
+                                        leadingIcon = { Icon(Icons.Filled.Save, contentDescription = null) },
+                                        onClick = { moreOpen = false; exportFormatOpen = true })
+                                    DropdownMenuItem(text = { Text("导入封面图片") },
+                                        leadingIcon = { Icon(Icons.Filled.Photo, contentDescription = null) },
+                                        onClick = { moreOpen = false; importCover.launch(arrayOf("image/*")) })
+                                    DropdownMenuItem(text = { Text(if (settings.hideCover) "显示封面" else "隐藏封面") },
+                                        leadingIcon = { Icon(Icons.Filled.VisibilityOff, contentDescription = null) },
+                                        onClick = { moreOpen = false; vm.setHideCover(!settings.hideCover) })
+                                    if (track != null && vm.coverOverrides.containsKey(track.id)) {
+                                        DropdownMenuItem(text = { Text("清除导入的封面") },
+                                            onClick = { moreOpen = false; vm.clearCoverOverride(track.id) })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         val mainContent: @Composable ColumnScope.() -> Unit = {
 
@@ -242,6 +366,8 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                     }
                 }
             }
+
+            if (showActionBar && actionSlot == ActionBarSlot.TOP) actionBar()
 
             if (separate) {
                 // chip 组作为整体居中，与顶栏「正在播放」共用同一条屏幕中轴；
@@ -301,6 +427,8 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
                                 settings = settings, lyricBody = lyricBody, lyricActive = lyricActive,
                                 gap = gap, wordSync = wordSync,
                                 onLongClick = { actionText = it },
+                                onSeek = { ms -> vm.seekTo(ms) },
+                                seekOnTap = settings.lyricSeekOnTap,
                             )
                         }
                     }
@@ -351,6 +479,7 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
             }
         }
         val controlContent: @Composable ColumnScope.() -> Unit = {
+            if (showActionBar && actionSlot == ActionBarSlot.ABOVE_CONTROLS) actionBar()
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(track?.title ?: "还没有播放歌曲",
@@ -448,85 +577,7 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
             }
             Spacer(Modifier.height(gap * 0.4f))
 
-            // 七个等宽单元：不再横向滚动或挤成一团，左右完全对称。
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                // B站曲目点下载给「音频 / 视频」二选一；其他音源仍直接下音频。
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    EqualAction(Modifier.fillMaxWidth(), Icons.Filled.Download, "下载") {
-                        if (track != null && track.source == MusicSource.BILIBILI) downloadChoice = true
-                        else track?.let { vm.downloadTrack(it) }
-                    }
-                    DropdownMenu(expanded = downloadChoice, onDismissRequest = { downloadChoice = false }) {
-                        DropdownMenuItem(
-                            text = { Text("下载音频（只存声音）") },
-                            leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
-                            onClick = { downloadChoice = false; track?.let { vm.downloadTrack(it, DownloadMode.AUDIO) } },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("下载视频（含画面）") },
-                            leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
-                            onClick = { downloadChoice = false; track?.let { vm.downloadTrack(it, DownloadMode.VIDEO) } },
-                        )
-                    }
-                }
-                EqualAction(Modifier.weight(1f), Icons.Filled.PlaylistAdd, "加入歌单") { if (track != null) vm.openAddToPlaylist() }
-                EqualAction(Modifier.weight(1f), Icons.Filled.VolumeUp, "音量") { vm.openVolume() }
-                EqualAction(Modifier.weight(1f), Icons.Filled.Devices, "输出设备") { vm.openOutput() }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    IconButton(onClick = { speedOpen = true }) {
-                        Text(formatSpeed(vm.speed), style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary, maxLines = 1)
-                    }
-                    DropdownMenu(expanded = speedOpen, onDismissRequest = { speedOpen = false }) {
-                        listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f).forEach { v ->
-                            DropdownMenuItem(text = { Text(formatSpeed(v)) },
-                                onClick = { vm.changeSpeed(v); speedOpen = false })
-                        }
-                    }
-                }
-                EqualAction(Modifier.weight(1f), Icons.Filled.QueueMusic, "播放队列") { vm.toggleQueue() }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    IconButton(onClick = { moreOpen = true }) {
-                        Icon(Icons.Filled.MoreHoriz, contentDescription = "更多歌词与封面操作")
-                    }
-                    DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
-                        DropdownMenuItem(text = { Text("导入歌词文件（LRC / TTML）") },
-                            leadingIcon = { Icon(Icons.Filled.AttachFile, contentDescription = null) },
-                            onClick = { moreOpen = false; importLyric.launch(arrayOf("*/*")) })
-                        DropdownMenuItem(text = { Text("手动编辑 / 振假名标注") },
-                            leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
-                            onClick = { moreOpen = false; vm.openLyricEditor() })
-                        DropdownMenuItem(text = { Text("复制当前歌词") },
-                            leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
-                            onClick = { moreOpen = false; vm.copyText(vm.lyrics) })
-                        if (track?.source == MusicSource.BILIBILI) {
-                            DropdownMenuItem(
-                                text = { Text("下载 B站视频（含画面）") },
-                                leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
-                                onClick = { moreOpen = false; track?.let { vm.downloadTrack(it, DownloadMode.VIDEO) } },
-                            )
-                        }
-                        DropdownMenuItem(text = { Text("保存歌词到文件") },
-                            leadingIcon = { Icon(Icons.Filled.Save, contentDescription = null) },
-                            onClick = {
-                                moreOpen = false
-                                saveLyric.launch("${(track?.title ?: "lyrics").take(40)}.lrc")
-                            })
-                        DropdownMenuItem(text = { Text("导入封面图片") },
-                            leadingIcon = { Icon(Icons.Filled.Photo, contentDescription = null) },
-                            onClick = { moreOpen = false; importCover.launch(arrayOf("image/*")) })
-                        DropdownMenuItem(
-                            text = { Text(if (settings.hideCover) "显示封面" else "隐藏封面") },
-                            leadingIcon = { Icon(Icons.Filled.VisibilityOff, contentDescription = null) },
-                            onClick = { moreOpen = false; vm.setHideCover(!settings.hideCover) },
-                        )
-                        if (track != null && vm.coverOverrides.containsKey(track.id)) {
-                            DropdownMenuItem(text = { Text("清除导入的封面") },
-                                onClick = { moreOpen = false; vm.clearCoverOverride(track.id) })
-                        }
-                    }
-                }
-            }
+            if (showActionBar && actionSlot == ActionBarSlot.BOTTOM) actionBar()
             if (vm.downloadProgress != null) {
                 Text("正在保存到音乐目录 ${((vm.downloadProgress ?: 0f) * 100).toInt()}%",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
@@ -568,12 +619,31 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
             dismissButton = {
                 Row {
                     TextButton(onClick = { vm.copyText(vm.lyrics); actionText = null }) { Text("复制全部") }
-                    TextButton(onClick = {
-                        actionText = null
-                        saveLyric.launch("${(track?.title ?: "lyrics").take(40)}.lrc")
-                    }) { Text("保存") }
+                    TextButton(onClick = { actionText = null; exportFormatOpen = true }) { Text("保存") }
                 }
             },
+        )
+    }
+
+    // 导出格式选择：同一份 LyricDocument 转成所选格式，文件名后缀与格式一致。
+    if (exportFormatOpen) {
+        AlertDialog(
+            onDismissRequest = { exportFormatOpen = false },
+            title = { Text("导出歌词格式") },
+            text = {
+                Column {
+                    Text("当前 ${doc.lines.size} 行；逐字时间、翻译与音译按目标格式能力保留。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    LyricFormats.EXPORT_OPTIONS.forEach { opt ->
+                        TextButton(onClick = { exportFormatOpen = false; exportAs(opt.format) }) {
+                            Text("${opt.label}  ·  .${opt.ext}")
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { exportFormatOpen = false }) { Text("取消") } },
         )
     }
 }
@@ -604,6 +674,8 @@ private fun LyricPane(
     gap: androidx.compose.ui.unit.Dp,
     wordSync: Boolean,
     onLongClick: (String) -> Unit,
+    onSeek: (Long) -> Unit,
+    seekOnTap: Boolean,
 ) {
     val align = settings.lyricAlign
     val textAlign = when (align) {
@@ -616,7 +688,7 @@ private fun LyricPane(
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("暂无歌词", style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("可在「更多」里导入 LRC / TTML，或手动粘贴并加振假名",
+                Text("可在「更多」里导入多种格式歌词，或手动粘贴并加振假名；点歌词行可跳转",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             }
@@ -638,7 +710,7 @@ private fun LyricPane(
                     else MaterialTheme.colorScheme.onSurfaceVariant
                     val lineModifier = Modifier.fillMaxWidth()
                         .combinedClickable(
-                            onClick = { /* 点击空白不跳转，避免误触 */ },
+                            onClick = { if (seekOnTap && line.startMs >= 0) onSeek(line.startMs) },
                             onLongClick = { onLongClick(line.plainText) },
                         )
                         .graphicsLayer {

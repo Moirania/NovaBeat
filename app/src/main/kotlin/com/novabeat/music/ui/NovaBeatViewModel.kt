@@ -34,6 +34,7 @@ import com.novabeat.music.core.model.SearchTarget
 import com.novabeat.music.core.model.ThemeMode
 import com.novabeat.music.core.model.ThemePreset
 import com.novabeat.music.core.model.Track
+import com.novabeat.music.data.lyrics.LyricFormats
 import com.novabeat.music.data.lyrics.LyricParser
 import com.novabeat.music.data.remote.CustomSourceApi
 import com.novabeat.music.data.remote.Http
@@ -47,8 +48,12 @@ import com.novabeat.music.data.remote.MfPluginHost
 import com.novabeat.music.data.remote.MfPluginStore
 import com.novabeat.music.data.remote.MfFetch
 import com.novabeat.music.core.log.AppLog
+import com.novabeat.music.data.settings.FontManager
 import com.novabeat.music.data.settings.LyricLayout
 import com.novabeat.music.data.settings.UserSettings
+import com.novabeat.music.core.model.ActionBarSlot
+import com.novabeat.music.core.model.PlayerAction
+import com.novabeat.music.core.model.PlayerActionBarConfig
 import com.novabeat.music.di.AppGraph
 import com.novabeat.music.service.PlayItem
 import com.novabeat.music.service.PlaybackService
@@ -894,19 +899,23 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         snack = if (text.isBlank()) "已恢复在线歌词" else "已保存手动标注歌词"
     }
 
-    /** 导入 LRC / TTML / 纯文本歌词文件，按当前曲目覆盖。 */
+    /** 导入 LRC / TTML / VTT / QRC / YRC / KRC / 纯文本歌词，按当前曲目覆盖。 */
     fun importLyric(trackId: String, text: String, name: String = "") = viewModelScope.launch {
         if (text.isBlank()) { snack = "文件是空的，没有导入"; return@launch }
-        // 导入即清洗：显示、复制全部、保存文件、手动标注编辑器读到的都是同一份干净文本。
-        val cleaned = com.novabeat.music.data.lyrics.LyricSanitizer.clean(text)
-        val doc = LyricParser.parse(cleaned)
+        val fmt = LyricFormats.detect(text, name)
+        // 只有 LRC / 纯文本需要清洗正文里的全角括号音译块；XML 与逐字格式原样解析。
+        val cleaned = if (fmt == com.novabeat.music.core.model.LyricFormat.LRC ||
+            fmt == com.novabeat.music.core.model.LyricFormat.PLAIN)
+            com.novabeat.music.data.lyrics.LyricSanitizer.clean(text) else text
+        val doc = LyricFormats.parse(cleaned, 0L, name)
         lyricGeneration++
         library.saveLyricOverride(trackId, cleaned)
         if (currentTrack?.id == trackId) lyrics = cleaned
+        AppLog.i("Lyric", "导入 ${doc.format.name} 歌词 ${doc.lines.size} 行，来源 ${name.ifBlank { "内容嗅探" }}")
         val removed = text.length - cleaned.length
         snack = if (removed > 0)
-            "已导入 ${if (name.isNotBlank()) name else doc.format.name} 歌词，共 ${doc.lines.size} 行；已过滤 $removed 字多余音译"
-        else "已导入 ${if (name.isNotBlank()) name else doc.format.name} 歌词，共 ${doc.lines.size} 行"
+            "已导入 ${doc.format.name} 歌词，共 ${doc.lines.size} 行；已过滤 $removed 字多余音译"
+        else "已导入 ${doc.format.name} 歌词，共 ${doc.lines.size} 行"
     }
 
     /** 把文本复制到系统剪贴板。 */
@@ -968,6 +977,40 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         refreshRecommendations(force = true, user = true)
     }
     fun setLiveCapsule(v: Boolean) = viewModelScope.launch { settingsStore.setLiveCapsule(v) }
+    fun setActionBarVisible(v: Boolean) = viewModelScope.launch { settingsStore.setActionBarVisible(v) }
+    fun setActionBarSlot(v: ActionBarSlot) = viewModelScope.launch { settingsStore.setActionBarSlot(v.name) }
+    fun setLyricSeekOnTap(v: Boolean) = viewModelScope.launch { settingsStore.setLyricSeekOnTap(v) }
+
+    /** 勾选 / 取消一个快捷按钮；顺序即按钮在栏里的左右顺序。 */
+    fun toggleActionBarItem(action: PlayerAction) = viewModelScope.launch {
+        val cur = PlayerActionBarConfig.parse(settingsStore.settings.first().actionBarItems).toMutableList()
+        if (cur.contains(action)) cur.remove(action) else cur.add(action)
+        settingsStore.setActionBarItems(PlayerActionBarConfig.encode(cur))
+    }
+
+    fun resetActionBarItems() = viewModelScope.launch {
+        settingsStore.setActionBarItems(PlayerActionBarConfig.DEFAULT_IDS)
+    }
+
+    /** 导入自定义字体（.ttf / .otf），只用于歌词排版。 */
+    fun importFont(uri: Uri, name: String) = viewModelScope.launch {
+        val result = withContext(Dispatchers.IO) {
+            FontManager.import(getApplication<Application>(), uri, name)
+        }
+        if (result == null) {
+            snack = "字体导入失败：请选 .ttf / .otf 文件，且文件未损坏"
+        } else {
+            settingsStore.setLyricFont(result.first, result.second)
+            AppLog.i("Font", "已导入歌词字体：${result.second}")
+            snack = "已应用歌词字体：${result.second}"
+        }
+    }
+
+    fun clearLyricFont() = viewModelScope.launch {
+        FontManager.clear()
+        settingsStore.setLyricFont("", "")
+        snack = "已恢复默认歌词字体"
+    }
     fun setVideoAspect(v: VideoAspect) = viewModelScope.launch {
         settingsStore.setVideoAspect(v)
         service?.setVideoAspect(v)

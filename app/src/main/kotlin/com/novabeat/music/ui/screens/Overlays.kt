@@ -83,6 +83,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.novabeat.music.core.model.ActionBarSlot
+import com.novabeat.music.core.model.PlayerActionBarConfig
 import com.novabeat.music.core.model.SeekStyle
 import com.novabeat.music.core.model.VideoAspect
 import com.novabeat.music.core.model.SourceImportState
@@ -91,6 +93,7 @@ import com.novabeat.music.core.model.ThemePreset
 import com.novabeat.music.data.remote.BackupMusicApi
 import com.novabeat.music.core.model.LyricAlign
 import com.novabeat.music.core.model.LyricAnimation
+import com.novabeat.music.data.settings.FontManager
 import com.novabeat.music.data.settings.LyricLayout
 import com.novabeat.music.core.model.MusicSource
 import com.novabeat.music.data.settings.UserSettings
@@ -158,6 +161,15 @@ fun SettingsSheet(
     val logExportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         uri?.let { vm.exportDebugLog(it) }
+    }
+    // 自定义歌词字体：只接受 .ttf / .otf，复制进应用私有目录。
+    val fontLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        val name = runCatching {
+            context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0).orEmpty() else "" }.orEmpty()
+        }.getOrDefault(uri.lastPathSegment.orEmpty())
+        vm.importFont(uri, name)
     }
     // YouTube Music 网页登录：用户在内嵌 WebView 里完成登录后，读取该域 Cookie 存本机。
     var showYtWeb by remember { mutableStateOf(false) }
@@ -302,10 +314,74 @@ fun SettingsSheet(
                     color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
             }
             item {
-                Text("导入 LRC 时会自动过滤正文里的【拼音 / 罗马音】块，避免与逐行拉丁音译重复；「副歌」等中文标注保留。播放页「更多」可导入 .lrc / .ttml 文件、复制或保存歌词、导入封面。"
+                Text("导入 LRC 时会自动过滤正文里的【拼音 / 罗马音】块，避免与逐行拉丁音译重复；「副歌」等中文标注保留。播放页「更多」可导入 7 种格式歌词、复制或按格式导出歌词、导入封面。"
                     + "TTML 支持行级与逐字时间、tts:ruby 四层注音、翻译轨与音译轨。"
                     + "手写注音写法：漢字(かんじ)、漢字《かんじ》、漢字[かんじ]、漢字{かんじ}；"
                     + "假名由你自己写，应用只负责排版，不做自动注音。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            item { GroupLabel("播放页快捷按钮栏") }
+            item {
+                SettingToggle("显示快捷按钮栏", "就是播放页底部那一排：下载 / 加入歌单 / 音量 / 输出设备 / 倍速 / 队列 / 更多",
+                    s.actionBarVisible) { vm.setActionBarVisible(it) }
+            }
+            item {
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    Text("显示位置", style = MaterialTheme.typography.titleSmall)
+                    WrapRow(horizontalGap = 8.dp, verticalGap = 8.dp) {
+                        ActionBarSlot.entries.forEach { slot ->
+                            FilterChip(selected = PlayerActionBarConfig.slot(s.actionBarSlot) == slot,
+                                onClick = { vm.setActionBarSlot(slot) }, label = { Text(slot.label) })
+                        }
+                    }
+                }
+            }
+            item {
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    Text("显示哪些按钮（按勾选顺序排列）", style = MaterialTheme.typography.titleSmall)
+                    WrapRow(horizontalGap = 8.dp, verticalGap = 8.dp) {
+                        val chosen = PlayerActionBarConfig.parse(s.actionBarItems)
+                        PlayerActionBarConfig.ALL.forEach { a ->
+                            val selected = chosen.contains(a)
+                            FilterChip(selected = selected, onClick = { vm.toggleActionBarItem(a) },
+                                leadingIcon = if (selected) { { Icon(Icons.Filled.Check, contentDescription = null) } } else null,
+                                label = { Text(a.label) })
+                        }
+                    }
+                    Text("取消勾选即隐藏该按钮；全部取消时整行自动隐藏。点选顺序决定左右顺序。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = { vm.resetActionBarItems() }) { Text("恢复默认七个按钮") }
+                }
+            }
+            item { GroupLabel("歌词字体与跳转") }
+            item {
+                SettingToggle("点击歌词跳到对应时间", "点某一行歌词即把进度条跳到该行起始时间；长按仍是复制 / 保存菜单",
+                    s.lyricSeekOnTap) { vm.setLyricSeekOnTap(it) }
+            }
+            item {
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    Text("自定义歌词字体", style = MaterialTheme.typography.titleSmall)
+                    Text(if (s.lyricFontName.isBlank()) "当前：系统默认字体"
+                    else "当前：${s.lyricFontName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Button(onClick = { fontLauncher.launch(FontManager.ACCEPT_MIMES) }) { Text("导入 .ttf / .otf") }
+                        if (s.lyricFontPath.isNotBlank()) {
+                            TextButton(onClick = { vm.clearLyricFont() }) { Text("恢复默认") }
+                        }
+                    }
+                    Text("字体只用于歌词正文与高亮行，文件存应用私有目录，不上传；损坏文件会被拒绝。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            item {
+                Text("多格式歌词：导入支持 .lrc / .ttml / .vtt / .qrc / .yrc / .krc / 纯文本，"
+                    + "导出时可选其中任意格式，文件名后缀与格式一致。QRC / KRC 只解析明文或已解密文本，"
+                    + "不提供解密，也不绕过任何保护措施。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
