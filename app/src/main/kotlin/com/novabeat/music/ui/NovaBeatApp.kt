@@ -8,6 +8,7 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedContent
@@ -24,7 +25,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
@@ -55,12 +59,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.novabeat.music.R
 import com.novabeat.music.core.model.Destination
 import com.novabeat.music.data.remote.MfPluginStore
 import com.novabeat.music.ui.components.MiniPlayer
@@ -328,10 +336,10 @@ private fun android.content.Context.findActivity(): Activity? {
 }
 
 
-/** 首启一次：免费开源、请勿倒卖商用、更新与反馈交流群。关闭即写入标志，不再自动弹出。 */
+/** 首启一次：免费开源、请勿倒卖商用、更新与反馈交流群与二维码。关闭即写入标志，不再自动弹出。 */
 @Composable
 private fun WelcomeNoticeDialog(vm: NovaBeatViewModel) {
-    // 设计决策（非 M3 规范值）：12 / 8 / 4dp 段落间距、文本区可垂直滚动。
+    // 设计决策（非 M3 规范值）：12 / 8 / 4dp 段落间距、200dp 二维码、16dp 圆角、文本区可垂直滚动。
     AlertDialog(
         onDismissRequest = { vm.dismissWelcomeNotice() },
         title = { Text("欢迎使用 NovaBeat") },
@@ -341,12 +349,22 @@ private fun WelcomeNoticeDialog(vm: NovaBeatViewModel) {
                     style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(12.dp))
                 Text("更新与反馈交流群（QQ）", style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(8.dp))
+                // 内置群二维码截图（裁剪后 480×480 WebP，约 49KB）。点「复制群号」仍可手动搜群号。
+                Image(
+                    painter = painterResource(R.drawable.qq_group_qr),
+                    contentDescription = "NovaBeat 反馈交流群二维码，群号 ${NovaBeatViewModel.FEEDBACK_QQ}",
+                    modifier = Modifier.size(200.dp).align(Alignment.CenterHorizontally)
+                        .clip(RoundedCornerShape(16.dp)),
+                )
+                Spacer(Modifier.height(8.dp))
                 Text(NovaBeatViewModel.FEEDBACK_QQ,
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary)
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                Text("版本更新与问题反馈都在群里。此提示仅显示一次，之后可在「设置 → 关于」再查看。",
+                Text("扫码或搜群号进群，版本更新与问题反馈都在群里。此提示仅显示一次，之后可在「设置 → 关于」再查看。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
