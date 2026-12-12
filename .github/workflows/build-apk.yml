@@ -82,4 +82,4 @@ jobs:
         if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash .github/scripts/publish-beta4.sh
+        run: bash .github/scripts/return-apk.sh
