@@ -101,6 +101,7 @@ fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
     // 这样系统手势从播放页/搜索页返回不会再一下跳到桌面。
     BackHandler(enabled = true) {
         when {
+            vm.showWelcomeNotice -> vm.dismissWelcomeNotice()
             vm.showSponsor -> vm.closeSponsor()
             vm.showLyricEditor -> vm.closeLyricEditor()
             vm.showMusicPlayer -> vm.closeMusicPlayer()
@@ -200,8 +201,9 @@ fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
             if (vm.showVolume) VolumeDialog(vm) { vm.closeVolume() }
             if (vm.showOutput) OutputDialog(vm) { vm.closeOutput() }
             if (vm.showLyricEditor) LyricEditorDialog(vm) { vm.closeLyricEditor() }
-            // 首次打开提示导入音源：先展示权属声明，同意后才拉取订阅索引。
-            if (vm.showMfAgreement) MfAgreementDialog(vm)
+            // 首次打开：先给一次开源与反馈提示，再排队权属声明，同意后才拉取订阅索引。
+            if (vm.showWelcomeNotice) WelcomeNoticeDialog(vm)
+            if (vm.showMfAgreement && !vm.showWelcomeNotice) MfAgreementDialog(vm)
             if (vm.showExitConfirm) {
                 AlertDialog(
                     onDismissRequest = { vm.closeExitConfirm() },
@@ -325,6 +327,38 @@ private fun android.content.Context.findActivity(): Activity? {
     return null
 }
 
+
+/** 首启一次：免费开源、请勿倒卖商用、更新与反馈交流群。关闭即写入标志，不再自动弹出。 */
+@Composable
+private fun WelcomeNoticeDialog(vm: NovaBeatViewModel) {
+    // 设计决策（非 M3 规范值）：12 / 8 / 4dp 段落间距、文本区可垂直滚动。
+    AlertDialog(
+        onDismissRequest = { vm.dismissWelcomeNotice() },
+        title = { Text("欢迎使用 NovaBeat") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("本软件为免费开源软件，请勿倒卖、商用或以任何形式用于牟利。",
+                    style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(12.dp))
+                Text("更新与反馈交流群（QQ）", style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(4.dp))
+                Text(NovaBeatViewModel.FEEDBACK_QQ,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(8.dp))
+                Text("版本更新与问题反馈都在群里。此提示仅显示一次，之后可在「设置 → 关于」再查看。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = {
+            Button(onClick = { vm.dismissWelcomeNotice() }) { Text("我知道了") }
+        },
+        dismissButton = {
+            TextButton(onClick = { vm.copyFeedbackQq() }) { Text("复制群号") }
+        },
+    )
+}
 
 /** 首次启动的权属声明：未同意前不拉取、不安装任何第三方音源。 */
 @Composable

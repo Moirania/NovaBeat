@@ -920,6 +920,13 @@ fun SettingsSheet(
             item { GroupLabel("关于") }
             item {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .clickable(role = Role.Button, onClick = { onDismiss(); vm.openWelcomeNotice() }),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("开源声明与反馈群", modifier = Modifier.weight(1f))
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .clickable(role = Role.Button, onClick = { onDismiss(); onSponsor() }),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("支持作者", modifier = Modifier.weight(1f))

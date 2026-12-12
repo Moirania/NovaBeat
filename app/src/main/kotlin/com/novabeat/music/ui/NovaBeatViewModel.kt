@@ -267,6 +267,26 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     var mfPlugins by mutableStateOf<List<MfPlugin>>(emptyList()); private set
     var mfImport by mutableStateOf(SourceImportState.IDLE); private set
     var showMfAgreement by mutableStateOf(false); private set
+    /** 首启开源与反馈提示：只自动展示一次，之后可在设置「关于」里再看。 */
+    var showWelcomeNotice by mutableStateOf(false); private set
+
+    fun openWelcomeNotice() { showWelcomeNotice = true }
+
+    fun dismissWelcomeNotice() {
+        showWelcomeNotice = false
+        viewModelScope.launch {
+            settingsStore.setNoticeShown(true)
+            AppLog.i("UI", "开源与反馈提示已展示")
+            // 与权属声明排队，避免两个首启弹窗叠在一起。
+            if (!showMfAgreement) showMfAgreement = !mfStore.agreementAccepted()
+        }
+    }
+
+    fun copyFeedbackQq() {
+        val cm = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("NovaBeat 反馈交流群", FEEDBACK_QQ))
+        notify("群号已复制：$FEEDBACK_QQ")
+    }
     var mfSubUrl by mutableStateOf(MfPluginStore.SUBSCRIPTION_URL); private set
     fun dismissSourceImportMf() { mfImport = SourceImportState.IDLE }
     fun updateMfSubUrl(v: String) { mfSubUrl = v }
@@ -413,8 +433,9 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             // 否则这些插件会被当成「没装好」，表现就是导入成功却搜不到歌。
             // 错峰到首帧之后：12 个脚本装载 + 预热会打出大量请求，别和用户点歌抢网络。
             viewModelScope.launch { kotlinx.coroutines.delay(2_500); refreshMfPlugins() }
-            // 首次打开提示导入音源；已接受过声明则直接生成推荐。
-            showMfAgreement = !mfStore.agreementAccepted()
+            // 首启先给一次「免费开源 / 请勿倒卖 / 反馈交流群」提示，再排队权属声明。
+            if (!settingsStore.settings.first().noticeShown) showWelcomeNotice = true
+            else showMfAgreement = !mfStore.agreementAccepted()
             refreshRecommendations()
         }
         val intent = Intent(app, PlaybackService::class.java)
@@ -2095,6 +2116,8 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     val featuredTracks get() = SampleData.featuredTracks
     val featuredPodcasts get() = SampleData.featuredPodcasts
     val hotSearches get() = SampleData.hotSearches
+
+    companion object { const val FEEDBACK_QQ = "1128443365" }
 }
 
 /** 连接测试的可见状态：逐项结果、是否进行中、是否结束。 */

@@ -75,6 +75,8 @@ data class UserSettings(
     val lyricFontPath: String = "",
     val lyricFontName: String = "",
     val lyricSeekOnTap: Boolean = true,
+    // 首启「免费开源 / 请勿倒卖 / 反馈交流群」提示，仅自动展示一次。
+    val noticeShown: Boolean = false,
 )
 
 class SettingsStore(private val context: Context) {
@@ -123,6 +125,7 @@ class SettingsStore(private val context: Context) {
         val LYRIC_FONT_PATH = stringPreferencesKey("lyric_font_path")
         val LYRIC_FONT_NAME = stringPreferencesKey("lyric_font_name")
         val LYRIC_SEEK_ON_TAP = booleanPreferencesKey("lyric_seek_on_tap")
+        val NOTICE_SHOWN = booleanPreferencesKey("notice_shown")
     }
 
     val settings: Flow<UserSettings> = context.dataStore.data.map { p ->
@@ -178,6 +181,7 @@ class SettingsStore(private val context: Context) {
             lyricFontPath = p[Keys.LYRIC_FONT_PATH].orEmpty(),
             lyricFontName = p[Keys.LYRIC_FONT_NAME].orEmpty(),
             lyricSeekOnTap = p[Keys.LYRIC_SEEK_ON_TAP] ?: true,
+            noticeShown = p[Keys.NOTICE_SHOWN] ?: false,
         )
     }
 
@@ -231,6 +235,7 @@ class SettingsStore(private val context: Context) {
         it[Keys.LYRIC_FONT_NAME] = name
     }
     suspend fun setLyricSeekOnTap(v: Boolean) = edit { it[Keys.LYRIC_SEEK_ON_TAP] = v }
+    suspend fun setNoticeShown(v: Boolean) = edit { it[Keys.NOTICE_SHOWN] = v }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit { block(it) }
