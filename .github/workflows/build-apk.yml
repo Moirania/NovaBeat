@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write  # 临时：直发 Release 后恢复 read
+  contents: read
 
 jobs:
   build:
@@ -77,9 +77,3 @@ jobs:
           name: novabeat-release-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: warn
-
-      - name: Publish release asset
-        if: success()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash .github/scripts/return-apk.sh
