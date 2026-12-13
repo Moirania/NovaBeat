@@ -21,7 +21,6 @@ import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,7 +36,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.stickyHeader
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -142,7 +140,7 @@ private fun seedColor(hex: String): Color = runCatching {
     else Color(0xFF6750A4)
 }.getOrDefault(Color(0xFF6750A4))
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsSheet(
     vm: NovaBeatViewModel,
@@ -229,7 +227,7 @@ fun SettingsSheet(
                     }) { Text(if (collapsedGroups.size == SETTINGS_GROUPS.size) "全部展开" else "全部收起") }
                 }
             }
-            stickyHeader(key = "group_个人资料") {
+            item(key = "group_个人资料") {
                 GroupLabel("个人资料", collapsedGroups.contains("个人资料")) {
                     collapsedGroups = if (collapsedGroups.contains("个人资料"))
                         collapsedGroups - "个人资料" else collapsedGroups + "个人资料"
@@ -239,7 +237,7 @@ fun SettingsSheet(
             item { ProfileBlock(s, onPick = { avatarLauncher.launch("image/*") }, onClear = { vm.setAvatarUri("") }) }
             item { NameField(s.displayName) { vm.setDisplayName(it) } }
             }
-            stickyHeader(key = "group_外观") {
+            item(key = "group_外观") {
                 GroupLabel("外观", collapsedGroups.contains("外观")) {
                     collapsedGroups = if (collapsedGroups.contains("外观"))
                         collapsedGroups - "外观" else collapsedGroups + "外观"
@@ -280,7 +278,7 @@ fun SettingsSheet(
             item { SettingToggle("Android Monet 动态取色", "开启后主题预设与自定义色不生效", s.dynamicColor) { vm.setDynamic(it) } }
             item { SettingToggle("减弱动态效果", "非必要动画退化为即时状态", s.reduceMotion) { vm.setReduceMotion(it) } }
             }
-            stickyHeader(key = "group_播放页与歌词") {
+            item(key = "group_播放页与歌词") {
                 GroupLabel("播放页与歌词", collapsedGroups.contains("播放页与歌词")) {
                     collapsedGroups = if (collapsedGroups.contains("播放页与歌词"))
                         collapsedGroups - "播放页与歌词" else collapsedGroups + "播放页与歌词"
@@ -378,7 +376,7 @@ fun SettingsSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             }
-            stickyHeader(key = "group_播放页快捷按钮栏") {
+            item(key = "group_播放页快捷按钮栏") {
                 GroupLabel("播放页快捷按钮栏", collapsedGroups.contains("播放页快捷按钮栏")) {
                     collapsedGroups = if (collapsedGroups.contains("播放页快捷按钮栏"))
                         collapsedGroups - "播放页快捷按钮栏" else collapsedGroups + "播放页快捷按钮栏"
@@ -419,7 +417,7 @@ fun SettingsSheet(
                 }
             }
             }
-            stickyHeader(key = "group_全局字体与歌词跳转") {
+            item(key = "group_全局字体与歌词跳转") {
                 GroupLabel("全局字体与歌词跳转", collapsedGroups.contains("全局字体与歌词跳转")) {
                     collapsedGroups = if (collapsedGroups.contains("全局字体与歌词跳转"))
                         collapsedGroups - "全局字体与歌词跳转" else collapsedGroups + "全局字体与歌词跳转"
@@ -468,7 +466,7 @@ fun SettingsSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             }
-            stickyHeader(key = "group_媒体库文件夹") {
+            item(key = "group_媒体库文件夹") {
                 GroupLabel("媒体库文件夹", collapsedGroups.contains("媒体库文件夹")) {
                     collapsedGroups = if (collapsedGroups.contains("媒体库文件夹"))
                         collapsedGroups - "媒体库文件夹" else collapsedGroups + "媒体库文件夹"
@@ -508,7 +506,7 @@ fun SettingsSheet(
                 }
             }
             }
-            stickyHeader(key = "group_账号登录（扫码）") {
+            item(key = "group_账号登录（扫码）") {
                 GroupLabel("账号登录（扫码）", collapsedGroups.contains("账号登录（扫码）")) {
                     collapsedGroups = if (collapsedGroups.contains("账号登录（扫码）"))
                         collapsedGroups - "账号登录（扫码）" else collapsedGroups + "账号登录（扫码）"
@@ -536,7 +534,7 @@ fun SettingsSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             }
-            stickyHeader(key = "group_YouTube Music 登录") {
+            item(key = "group_YouTube Music 登录") {
                 GroupLabel("YouTube Music 登录", collapsedGroups.contains("YouTube Music 登录")) {
                     collapsedGroups = if (collapsedGroups.contains("YouTube Music 登录"))
                         collapsedGroups - "YouTube Music 登录" else collapsedGroups + "YouTube Music 登录"
@@ -605,7 +603,7 @@ fun SettingsSheet(
                 }
             }
             }
-            stickyHeader(key = "group_自建音乐服务器（Subsonic / Navidrome）") {
+            item(key = "group_自建音乐服务器（Subsonic / Navidrome）") {
                 GroupLabel("自建音乐服务器（Subsonic / Navidrome）", collapsedGroups.contains("自建音乐服务器（Subsonic / Navidrome）")) {
                     collapsedGroups = if (collapsedGroups.contains("自建音乐服务器（Subsonic / Navidrome）"))
                         collapsedGroups - "自建音乐服务器（Subsonic / Navidrome）" else collapsedGroups + "自建音乐服务器（Subsonic / Navidrome）"
@@ -620,7 +618,7 @@ fun SettingsSheet(
             }
             item { ServerConfigBlock(s, vm) }
             }
-            stickyHeader(key = "group_音源配置") {
+            item(key = "group_音源配置") {
                 GroupLabel("音源配置", collapsedGroups.contains("音源配置")) {
                     collapsedGroups = if (collapsedGroups.contains("音源配置"))
                         collapsedGroups - "音源配置" else collapsedGroups + "音源配置"
@@ -641,7 +639,7 @@ fun SettingsSheet(
                 }
             }
             }
-            stickyHeader(key = "group_自定义音源与本地文件") {
+            item(key = "group_自定义音源与本地文件") {
                 GroupLabel("自定义音源与本地文件", collapsedGroups.contains("自定义音源与本地文件")) {
                     collapsedGroups = if (collapsedGroups.contains("自定义音源与本地文件"))
                         collapsedGroups - "自定义音源与本地文件" else collapsedGroups + "自定义音源与本地文件"
@@ -720,7 +718,7 @@ fun SettingsSheet(
                 }
             }
             }
-            stickyHeader(key = "group_星光音源 · MusicFree 插件") {
+            item(key = "group_星光音源 · MusicFree 插件") {
                 GroupLabel("星光音源 · MusicFree 插件", collapsedGroups.contains("星光音源 · MusicFree 插件")) {
                     collapsedGroups = if (collapsedGroups.contains("星光音源 · MusicFree 插件"))
                         collapsedGroups - "星光音源 · MusicFree 插件" else collapsedGroups + "星光音源 · MusicFree 插件"
@@ -753,7 +751,7 @@ fun SettingsSheet(
                 }
             }
             }
-            stickyHeader(key = "group_插件用户变量") {
+            item(key = "group_插件用户变量") {
                 GroupLabel("插件用户变量", collapsedGroups.contains("插件用户变量")) {
                     collapsedGroups = if (collapsedGroups.contains("插件用户变量"))
                         collapsedGroups - "插件用户变量" else collapsedGroups + "插件用户变量"
@@ -779,7 +777,7 @@ fun SettingsSheet(
                 }
             }
             }
-            stickyHeader(key = "group_连接测试与调试日志") {
+            item(key = "group_连接测试与调试日志") {
                 GroupLabel("连接测试与调试日志", collapsedGroups.contains("连接测试与调试日志")) {
                     collapsedGroups = if (collapsedGroups.contains("连接测试与调试日志"))
                         collapsedGroups - "连接测试与调试日志" else collapsedGroups + "连接测试与调试日志"
@@ -853,7 +851,7 @@ fun SettingsSheet(
                 }
             }
             }
-            stickyHeader(key = "group_洛雪 / LX 脚本音源") {
+            item(key = "group_洛雪 / LX 脚本音源") {
                 GroupLabel("洛雪 / LX 脚本音源", collapsedGroups.contains("洛雪 / LX 脚本音源")) {
                     collapsedGroups = if (collapsedGroups.contains("洛雪 / LX 脚本音源"))
                         collapsedGroups - "洛雪 / LX 脚本音源" else collapsedGroups + "洛雪 / LX 脚本音源"
@@ -930,7 +928,7 @@ fun SettingsSheet(
             item { Text("在线内容遵循对应平台规则；应用不提供密钥、规避付费 / DRM / 地区限制的方案。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
-            stickyHeader(key = "group_歌曲列表与推荐池") {
+            item(key = "group_歌曲列表与推荐池") {
                 GroupLabel("歌曲列表与推荐池", collapsedGroups.contains("歌曲列表与推荐池")) {
                     collapsedGroups = if (collapsedGroups.contains("歌曲列表与推荐池"))
                         collapsedGroups - "歌曲列表与推荐池" else collapsedGroups + "歌曲列表与推荐池"
@@ -1005,7 +1003,7 @@ fun SettingsSheet(
                 }
             }
             }
-            stickyHeader(key = "group_B站 BV 号 / 收藏夹导入") {
+            item(key = "group_B站 BV 号 / 收藏夹导入") {
                 GroupLabel("B站 BV 号 / 收藏夹导入", collapsedGroups.contains("B站 BV 号 / 收藏夹导入")) {
                     collapsedGroups = if (collapsedGroups.contains("B站 BV 号 / 收藏夹导入"))
                         collapsedGroups - "B站 BV 号 / 收藏夹导入" else collapsedGroups + "B站 BV 号 / 收藏夹导入"
@@ -1052,7 +1050,7 @@ fun SettingsSheet(
                 }
             }
             }
-            stickyHeader(key = "group_系统媒体卡片 / 流体云") {
+            item(key = "group_系统媒体卡片 / 流体云") {
                 GroupLabel("系统媒体卡片 / 流体云", collapsedGroups.contains("系统媒体卡片 / 流体云")) {
                     collapsedGroups = if (collapsedGroups.contains("系统媒体卡片 / 流体云"))
                         collapsedGroups - "系统媒体卡片 / 流体云" else collapsedGroups + "系统媒体卡片 / 流体云"
@@ -1066,7 +1064,7 @@ fun SettingsSheet(
                     s.liveCapsule) { vm.setLiveCapsule(it) }
             }
             }
-            stickyHeader(key = "group_B站播放") {
+            item(key = "group_B站播放") {
                 GroupLabel("B站播放", collapsedGroups.contains("B站播放")) {
                     collapsedGroups = if (collapsedGroups.contains("B站播放"))
                         collapsedGroups - "B站播放" else collapsedGroups + "B站播放"
@@ -1097,7 +1095,7 @@ fun SettingsSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
-            stickyHeader(key = "group_关于") {
+            item(key = "group_关于") {
                 GroupLabel("关于", collapsedGroups.contains("关于")) {
                     collapsedGroups = if (collapsedGroups.contains("关于"))
                         collapsedGroups - "关于" else collapsedGroups + "关于"
