@@ -21,6 +21,7 @@ import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.stickyHeader
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -43,6 +45,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -60,6 +64,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -106,6 +111,30 @@ import com.novabeat.music.ui.components.TrackRow
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.VolumeUp
 
+/** 设置页分组清单：折叠、吸顶与「全部收起」共用同一顺序（设计决策，非 M3 规范值）。 */
+private val SETTINGS_GROUPS = listOf(
+    "个人资料",
+    "外观",
+    "播放页与歌词",
+    "播放页快捷按钮栏",
+    "全局字体与歌词跳转",
+    "媒体库文件夹",
+    "账号登录（扫码）",
+    "YouTube Music 登录",
+    "自建音乐服务器（Subsonic / Navidrome）",
+    "音源配置",
+    "自定义音源与本地文件",
+    "星光音源 · MusicFree 插件",
+    "插件用户变量",
+    "连接测试与调试日志",
+    "洛雪 / LX 脚本音源",
+    "歌曲列表与推荐池",
+    "B站 BV 号 / 收藏夹导入",
+    "系统媒体卡片 / 流体云",
+    "B站播放",
+    "关于",
+)
+
 private fun seedColor(hex: String): Color = runCatching {
     val t = hex.removePrefix("#")
     if (t.length == 6) Color((0xFF000000L or t.toLong(16)).toInt())
@@ -113,7 +142,7 @@ private fun seedColor(hex: String): Color = runCatching {
     else Color(0xFF6750A4)
 }.getOrDefault(Color(0xFF6750A4))
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun SettingsSheet(
     vm: NovaBeatViewModel,
@@ -154,6 +183,8 @@ fun SettingsSheet(
             vm.addLibraryFolder(it.toString())
         }
     }
+    // 分组折叠：默认全展开；收起后只留吸顶标题，长列表不再一屏堆到底。
+    var collapsedGroups by remember { mutableStateOf(setOf<String>()) }
     var showAddSource by remember { mutableStateOf(false) }
     var showPasteIndex by remember { mutableStateOf(false) }
     var pasteIndex by remember { mutableStateOf("") }
@@ -185,14 +216,36 @@ fun SettingsSheet(
         // 会被 sheet 完全盖住，设置页里所有反馈看起来都像「没反应」。
         Box(Modifier.fillMaxWidth().height(sheetHeight)) {
             LazyColumn(
-            Modifier.fillMaxSize().padding(horizontal = 20.dp),
+            Modifier.fillMaxSize().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            item { Text("设置", style = MaterialTheme.typography.headlineSmallEmphasized) }
-            item { GroupLabel("个人资料") }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("设置", style = MaterialTheme.typography.headlineSmallEmphasized,
+                        modifier = Modifier.weight(1f))
+                    TextButton(onClick = {
+                        collapsedGroups = if (collapsedGroups.size == SETTINGS_GROUPS.size) emptySet()
+                            else SETTINGS_GROUPS.toSet()
+                    }) { Text(if (collapsedGroups.size == SETTINGS_GROUPS.size) "全部展开" else "全部收起") }
+                }
+            }
+            stickyHeader(key = "group_个人资料") {
+                GroupLabel("个人资料", collapsedGroups.contains("个人资料")) {
+                    collapsedGroups = if (collapsedGroups.contains("个人资料"))
+                        collapsedGroups - "个人资料" else collapsedGroups + "个人资料"
+                }
+            }
+            if (!collapsedGroups.contains("个人资料")) {
             item { ProfileBlock(s, onPick = { avatarLauncher.launch("image/*") }, onClear = { vm.setAvatarUri("") }) }
             item { NameField(s.displayName) { vm.setDisplayName(it) } }
-            item { GroupLabel("外观") }
+            }
+            stickyHeader(key = "group_外观") {
+                GroupLabel("外观", collapsedGroups.contains("外观")) {
+                    collapsedGroups = if (collapsedGroups.contains("外观"))
+                        collapsedGroups - "外观" else collapsedGroups + "外观"
+                }
+            }
+            if (!collapsedGroups.contains("外观")) {
             items(ThemeMode.entries.toList(), key = { it.name }) { mode ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(when (mode) { ThemeMode.SYSTEM -> "跟随系统"; ThemeMode.LIGHT -> "浅色"; ThemeMode.DARK -> "深色" },
@@ -200,8 +253,7 @@ fun SettingsSheet(
                     RadioButton(selected = s.themeMode == mode, onClick = { vm.setTheme(mode) })
                 }
             }
-            item { Text("主题配色", style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp)) }
+            item { SubLabel("主题配色") }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(ThemePreset.entries.toList(), key = { it.name }) { preset ->
@@ -227,7 +279,14 @@ fun SettingsSheet(
             item { SettingToggle("纯黑背景（深色模式）", "深色下背景与表面使用纯黑", s.pureBlack) { vm.setPureBlack(it) } }
             item { SettingToggle("Android Monet 动态取色", "开启后主题预设与自定义色不生效", s.dynamicColor) { vm.setDynamic(it) } }
             item { SettingToggle("减弱动态效果", "非必要动画退化为即时状态", s.reduceMotion) { vm.setReduceMotion(it) } }
-            item { GroupLabel("播放页与歌词") }
+            }
+            stickyHeader(key = "group_播放页与歌词") {
+                GroupLabel("播放页与歌词", collapsedGroups.contains("播放页与歌词")) {
+                    collapsedGroups = if (collapsedGroups.contains("播放页与歌词"))
+                        collapsedGroups - "播放页与歌词" else collapsedGroups + "播放页与歌词"
+                }
+            }
+            if (!collapsedGroups.contains("播放页与歌词")) {
             item {
                 Column(Modifier.padding(vertical = 4.dp)) {
                     Text("封面与歌词显示方式", style = MaterialTheme.typography.titleSmall)
@@ -309,10 +368,7 @@ fun SettingsSheet(
                 SettingToggle("隐藏封面", "无封面或不想显示封面时不占封面列，歌词全宽；也可在播放页「更多」里导入本机图片",
                     s.hideCover) { vm.setHideCover(it) }
             }
-            item {
-                Text("歌词文件与标注", style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
-            }
+            item { SubLabel("歌词文件与标注") }
             item {
                 Text("导入 LRC 时会自动过滤正文里的【拼音 / 罗马音】块，避免与逐行拉丁音译重复；「副歌」等中文标注保留。播放页「更多」可导入 7 种格式歌词、复制或按格式导出歌词、导入封面。"
                     + "TTML 支持行级与逐字时间、tts:ruby 四层注音、翻译轨与音译轨。"
@@ -321,7 +377,14 @@ fun SettingsSheet(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            item { GroupLabel("播放页快捷按钮栏") }
+            }
+            stickyHeader(key = "group_播放页快捷按钮栏") {
+                GroupLabel("播放页快捷按钮栏", collapsedGroups.contains("播放页快捷按钮栏")) {
+                    collapsedGroups = if (collapsedGroups.contains("播放页快捷按钮栏"))
+                        collapsedGroups - "播放页快捷按钮栏" else collapsedGroups + "播放页快捷按钮栏"
+                }
+            }
+            if (!collapsedGroups.contains("播放页快捷按钮栏")) {
             item {
                 SettingToggle("显示快捷按钮栏", "就是播放页底部那一排：下载 / 加入歌单 / 音量 / 输出设备 / 倍速 / 队列 / 更多",
                     s.actionBarVisible) { vm.setActionBarVisible(it) }
@@ -355,7 +418,14 @@ fun SettingsSheet(
                     TextButton(onClick = { vm.resetActionBarItems() }) { Text("恢复默认七个按钮") }
                 }
             }
-            item { GroupLabel("全局字体与歌词跳转") }
+            }
+            stickyHeader(key = "group_全局字体与歌词跳转") {
+                GroupLabel("全局字体与歌词跳转", collapsedGroups.contains("全局字体与歌词跳转")) {
+                    collapsedGroups = if (collapsedGroups.contains("全局字体与歌词跳转"))
+                        collapsedGroups - "全局字体与歌词跳转" else collapsedGroups + "全局字体与歌词跳转"
+                }
+            }
+            if (!collapsedGroups.contains("全局字体与歌词跳转")) {
             item {
                 SettingToggle("点击歌词跳到对应时间", "点某一行歌词即把进度条跳到该行起始时间；长按仍是复制 / 保存菜单",
                     s.lyricSeekOnTap) { vm.setLyricSeekOnTap(it) }
@@ -397,7 +467,14 @@ fun SettingsSheet(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            item { GroupLabel("媒体库文件夹") }
+            }
+            stickyHeader(key = "group_媒体库文件夹") {
+                GroupLabel("媒体库文件夹", collapsedGroups.contains("媒体库文件夹")) {
+                    collapsedGroups = if (collapsedGroups.contains("媒体库文件夹"))
+                        collapsedGroups - "媒体库文件夹" else collapsedGroups + "媒体库文件夹"
+                }
+            }
+            if (!collapsedGroups.contains("媒体库文件夹")) {
             item {
                 Text("默认扫描全部本地音频。添加文件夹后，只把这些目录作为媒体库，"
                     + "通过系统文件选择器授权，无需存储权限。",
@@ -430,7 +507,14 @@ fun SettingsSheet(
                     }
                 }
             }
-            item { GroupLabel("账号登录（扫码）") }
+            }
+            stickyHeader(key = "group_账号登录（扫码）") {
+                GroupLabel("账号登录（扫码）", collapsedGroups.contains("账号登录（扫码）")) {
+                    collapsedGroups = if (collapsedGroups.contains("账号登录（扫码）"))
+                        collapsedGroups - "账号登录（扫码）" else collapsedGroups + "账号登录（扫码）"
+                }
+            }
+            if (!collapsedGroups.contains("账号登录（扫码）")) {
             item {
                 Text("扫码登录后 Cookie 只保存在本机，用于按你自己的账号权限取流。"
                     + "登录逻辑移植自 NeriPlayer（GPL-3.0），不上传任何凭据。",
@@ -451,7 +535,14 @@ fun SettingsSheet(
                 }, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            item { GroupLabel("YouTube Music 登录") }
+            }
+            stickyHeader(key = "group_YouTube Music 登录") {
+                GroupLabel("YouTube Music 登录", collapsedGroups.contains("YouTube Music 登录")) {
+                    collapsedGroups = if (collapsedGroups.contains("YouTube Music 登录"))
+                        collapsedGroups - "YouTube Music 登录" else collapsedGroups + "YouTube Music 登录"
+                }
+            }
+            if (!collapsedGroups.contains("YouTube Music 登录")) {
             item {
                 Text("网页登录后读取该域 Cookie 存本机；也可手动粘贴 Cookie（支持 cookie: 开头的请求头）。"
                     + "Cookie 只用于你自己的账号会话请求，不上传、不写日志。"
@@ -513,7 +604,14 @@ fun SettingsSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            item { GroupLabel("自建音乐服务器（Subsonic / Navidrome）") }
+            }
+            stickyHeader(key = "group_自建音乐服务器（Subsonic / Navidrome）") {
+                GroupLabel("自建音乐服务器（Subsonic / Navidrome）", collapsedGroups.contains("自建音乐服务器（Subsonic / Navidrome）")) {
+                    collapsedGroups = if (collapsedGroups.contains("自建音乐服务器（Subsonic / Navidrome）"))
+                        collapsedGroups - "自建音乐服务器（Subsonic / Navidrome）" else collapsedGroups + "自建音乐服务器（Subsonic / Navidrome）"
+                }
+            }
+            if (!collapsedGroups.contains("自建音乐服务器（Subsonic / Navidrome）")) {
             item {
                 Text("填自己的服务器地址和账号；检索走 search3、取流走 stream，凭据只发给该地址。"
                     + "NeriPlayer 用的是自研服务器协议，未逐文件移植，这里按公开 Subsonic 协议实现同类能力。",
@@ -521,7 +619,14 @@ fun SettingsSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             item { ServerConfigBlock(s, vm) }
-            item { GroupLabel("音源配置") }
+            }
+            stickyHeader(key = "group_音源配置") {
+                GroupLabel("音源配置", collapsedGroups.contains("音源配置")) {
+                    collapsedGroups = if (collapsedGroups.contains("音源配置"))
+                        collapsedGroups - "音源配置" else collapsedGroups + "音源配置"
+                }
+            }
+            if (!collapsedGroups.contains("音源配置")) {
             item { Field("网易云 Cookie（可选）", s.neteaseCookie, "仅保存在本机") { vm.setNeteaseCookie(it) } }
             item { Field("哔哩哔哩 SESSDATA（可选）", s.biliCookie, "提高音频码率") { vm.setBiliCookie(it) } }
             item { Field("备用音源接口地址", s.backupBase, "第三方 HTTP 接口") { vm.setBackupBase(it) } }
@@ -535,7 +640,14 @@ fun SettingsSheet(
                     }
                 }
             }
-            item { GroupLabel("自定义音源与本地文件") }
+            }
+            stickyHeader(key = "group_自定义音源与本地文件") {
+                GroupLabel("自定义音源与本地文件", collapsedGroups.contains("自定义音源与本地文件")) {
+                    collapsedGroups = if (collapsedGroups.contains("自定义音源与本地文件"))
+                        collapsedGroups - "自定义音源与本地文件" else collapsedGroups + "自定义音源与本地文件"
+                }
+            }
+            if (!collapsedGroups.contains("自定义音源与本地文件")) {
             if (vm.sourceImport != SourceImportState.IDLE) {
                 item { SourceImportProgress(vm.sourceImport) { vm.dismissSourceImport() } }
             }
@@ -607,7 +719,14 @@ fun SettingsSheet(
                     }
                 }
             }
-            item { GroupLabel("星光音源 · MusicFree 插件") }
+            }
+            stickyHeader(key = "group_星光音源 · MusicFree 插件") {
+                GroupLabel("星光音源 · MusicFree 插件", collapsedGroups.contains("星光音源 · MusicFree 插件")) {
+                    collapsedGroups = if (collapsedGroups.contains("星光音源 · MusicFree 插件"))
+                        collapsedGroups - "星光音源 · MusicFree 插件" else collapsedGroups + "星光音源 · MusicFree 插件"
+                }
+            }
+            if (!collapsedGroups.contains("星光音源 · MusicFree 插件")) {
             item {
                 Text("导入公开订阅索引后，插件会同时提供搜索与播放直链；首页「为你推荐」"
                     + "不用手动搜索，进 App 就自动出一批可播曲目。"
@@ -633,7 +752,14 @@ fun SettingsSheet(
                     TextButton(onClick = { vm.openMfAgreement() }) { Text("查看权属声明", maxLines = 1) }
                 }
             }
-            item { GroupLabel("插件用户变量") }
+            }
+            stickyHeader(key = "group_插件用户变量") {
+                GroupLabel("插件用户变量", collapsedGroups.contains("插件用户变量")) {
+                    collapsedGroups = if (collapsedGroups.contains("插件用户变量"))
+                        collapsedGroups - "插件用户变量" else collapsedGroups + "插件用户变量"
+                }
+            }
+            if (!collapsedGroups.contains("插件用户变量")) {
             item {
                 Text("WebDAV / Navidrome 这类插件要读服务器地址。每行一条 key=value，"
                     + "保存后重新搜索生效；只存本机，不会写进日志。",
@@ -652,7 +778,14 @@ fun SettingsSheet(
                     Button(onClick = { vm.saveMfUserVars(varsText) }) { Text("保存用户变量") }
                 }
             }
-            item { GroupLabel("连接测试与调试日志") }
+            }
+            stickyHeader(key = "group_连接测试与调试日志") {
+                GroupLabel("连接测试与调试日志", collapsedGroups.contains("连接测试与调试日志")) {
+                    collapsedGroups = if (collapsedGroups.contains("连接测试与调试日志"))
+                        collapsedGroups - "连接测试与调试日志" else collapsedGroups + "连接测试与调试日志"
+                }
+            }
+            if (!collapsedGroups.contains("连接测试与调试日志")) {
             item {
                 Text("搜不到歌时先跑一次连接测试，会逐段检查索引、脚本下载、运行时装载与 search 结果；"
                     + "完整过程可导出 .log 文件发回定位。日志不含账号、Cookie 与完整直链。",
@@ -719,7 +852,14 @@ fun SettingsSheet(
                     }
                 }
             }
-            item { GroupLabel("洛雪 / LX 脚本音源") }
+            }
+            stickyHeader(key = "group_洛雪 / LX 脚本音源") {
+                GroupLabel("洛雪 / LX 脚本音源", collapsedGroups.contains("洛雪 / LX 脚本音源")) {
+                    collapsedGroups = if (collapsedGroups.contains("洛雪 / LX 脚本音源"))
+                        collapsedGroups - "洛雪 / LX 脚本音源" else collapsedGroups + "洛雪 / LX 脚本音源"
+                }
+            }
+            if (!collapsedGroups.contains("洛雪 / LX 脚本音源")) {
             item {
                 Text("导入 .js 音源脚本时，会在隔离的 WebView 运行时里按官方自定义源协议执行："
                     + "脚本只获得「按它指定的 URL 发 HTTP 请求」和本地计算能力，不接触文件、账号或应用内部对象。"
@@ -789,7 +929,14 @@ fun SettingsSheet(
             }
             item { Text("在线内容遵循对应平台规则；应用不提供密钥、规避付费 / DRM / 地区限制的方案。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            item { GroupLabel("歌曲列表与推荐池") }
+            }
+            stickyHeader(key = "group_歌曲列表与推荐池") {
+                GroupLabel("歌曲列表与推荐池", collapsedGroups.contains("歌曲列表与推荐池")) {
+                    collapsedGroups = if (collapsedGroups.contains("歌曲列表与推荐池"))
+                        collapsedGroups - "歌曲列表与推荐池" else collapsedGroups + "歌曲列表与推荐池"
+                }
+            }
+            if (!collapsedGroups.contains("歌曲列表与推荐池")) {
             item {
                 Text("首页「为你推荐」与搜索列表的条数、来源都可以自己定；导入的 BV / 收藏夹曲目会存成本机列表，直接当首页推荐用。",
                     style = MaterialTheme.typography.bodySmall,
@@ -857,7 +1004,14 @@ fun SettingsSheet(
                     }
                 }
             }
-            item { GroupLabel("B站 BV 号 / 收藏夹导入") }
+            }
+            stickyHeader(key = "group_B站 BV 号 / 收藏夹导入") {
+                GroupLabel("B站 BV 号 / 收藏夹导入", collapsedGroups.contains("B站 BV 号 / 收藏夹导入")) {
+                    collapsedGroups = if (collapsedGroups.contains("B站 BV 号 / 收藏夹导入"))
+                        collapsedGroups - "B站 BV 号 / 收藏夹导入" else collapsedGroups + "B站 BV 号 / 收藏夹导入"
+                }
+            }
+            if (!collapsedGroups.contains("B站 BV 号 / 收藏夹导入")) {
             item {
                 Text("粘贴 BV 号、视频链接、收藏夹链接（带 fid= 或 media_id=）或纯数字收藏夹 ID；"
                     + "多 P 视频会展开成逐 P 列表，勾选后加入推荐池或直接进播放队列。",
@@ -897,14 +1051,28 @@ fun SettingsSheet(
                     }
                 }
             }
-            item { GroupLabel("系统媒体卡片 / 流体云") }
+            }
+            stickyHeader(key = "group_系统媒体卡片 / 流体云") {
+                GroupLabel("系统媒体卡片 / 流体云", collapsedGroups.contains("系统媒体卡片 / 流体云")) {
+                    collapsedGroups = if (collapsedGroups.contains("系统媒体卡片 / 流体云"))
+                        collapsedGroups - "系统媒体卡片 / 流体云" else collapsedGroups + "系统媒体卡片 / 流体云"
+                }
+            }
+            if (!collapsedGroups.contains("系统媒体卡片 / 流体云")) {
             item {
                 val vendor = remember { OemLiveCapsule.detect() }
                 SettingToggle("流体云 / 灵动岛 兼容模式",
                     "补全标准媒体会话与通知元数据（进度、计时、封面、常驻），供各厂商系统侧胶囊读取。当前设备：${vendor.label}。${vendor.hint}",
                     s.liveCapsule) { vm.setLiveCapsule(it) }
             }
-            item { GroupLabel("B站播放") }
+            }
+            stickyHeader(key = "group_B站播放") {
+                GroupLabel("B站播放", collapsedGroups.contains("B站播放")) {
+                    collapsedGroups = if (collapsedGroups.contains("B站播放"))
+                        collapsedGroups - "B站播放" else collapsedGroups + "B站播放"
+                }
+            }
+            if (!collapsedGroups.contains("B站播放")) {
             item { SettingToggle("显示视频画面（音频 + 画面）",
                 "关闭时只取 dash.audio 纯音频；开启时优先用合并流，拿不到就拼 dash 的 video+audio，避免黑屏。切换后重新点歌生效。部分高码率仍需 Cookie。",
                 s.biliVideoMode) { vm.setBiliVideoMode(it) } }
@@ -928,8 +1096,14 @@ fun SettingsSheet(
             item { Text("搜索框直接输入 BV 号也能展开该视频的全部分 P。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant) }
-
-            item { GroupLabel("关于") }
+            }
+            stickyHeader(key = "group_关于") {
+                GroupLabel("关于", collapsedGroups.contains("关于")) {
+                    collapsedGroups = if (collapsedGroups.contains("关于"))
+                        collapsedGroups - "关于" else collapsedGroups + "关于"
+                }
+            }
+            if (!collapsedGroups.contains("关于")) {
             item {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .clickable(role = Role.Button, onClick = { onDismiss(); vm.openWelcomeNotice() }),
@@ -959,6 +1133,7 @@ fun SettingsSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             item { Spacer(Modifier.height(32.dp)) }
+            }
             }
             if (vm.qrKind != null) {
                 AlertDialog(
@@ -1139,9 +1314,36 @@ private fun MfTestCard(state: MfTestState, onDismiss: () -> Unit) {
     }
 }
 
-@Composable private fun GroupLabel(text: String) {
-    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(top = 12.dp))
+/** 分组吸顶标题：容器分组用成对语义色 surfaceContainerHigh（M3E container grouping）。
+ *  设计决策（非 M3 规范值）：16dp 圆角、12dp 组前间距、16dp 水平内边距、48dp 最小触控高度。 */
+@Composable private fun GroupLabel(text: String, collapsed: Boolean, onToggle: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClick = onToggle)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text, style = MaterialTheme.typography.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+            Icon(
+                if (collapsed) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
+                contentDescription = if (collapsed) "展开分组" else "收起分组",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** 组内的次级小标题：与分组标题拉开层级，不再用 primary 色到处标。 */
+@Composable private fun SubLabel(text: String) {
+    Text(text, style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 8.dp))
 }
 @Composable private fun SettingToggle(title: String, summary: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
