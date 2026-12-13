@@ -71,9 +71,11 @@ data class UserSettings(
     val actionBarVisible: Boolean = true,
     val actionBarSlot: String = "BOTTOM",
     val actionBarItems: String = "download,playlist,volume,output,speed,queue,more",
-    // 自定义歌词字体（应用私有目录里的 .ttf / .otf）。
+    // 全局字体（应用私有目录里的 .ttf / .otf）；沿用历史字段名，现由主题套到整套排版。
     val lyricFontPath: String = "",
     val lyricFontName: String = "",
+    // GLOBAL = 整应用字阶；LYRIC = 只作用于歌词正文与高亮行。
+    val fontScope: String = "GLOBAL",
     val lyricSeekOnTap: Boolean = true,
     // 首启「免费开源 / 请勿倒卖 / 反馈交流群」提示，仅自动展示一次。
     val noticeShown: Boolean = false,
@@ -125,6 +127,7 @@ class SettingsStore(private val context: Context) {
         val LYRIC_FONT_PATH = stringPreferencesKey("lyric_font_path")
         val LYRIC_FONT_NAME = stringPreferencesKey("lyric_font_name")
         val LYRIC_SEEK_ON_TAP = booleanPreferencesKey("lyric_seek_on_tap")
+        val FONT_SCOPE = stringPreferencesKey("font_scope")
         val NOTICE_SHOWN = booleanPreferencesKey("notice_shown")
     }
 
@@ -181,6 +184,7 @@ class SettingsStore(private val context: Context) {
             lyricFontPath = p[Keys.LYRIC_FONT_PATH].orEmpty(),
             lyricFontName = p[Keys.LYRIC_FONT_NAME].orEmpty(),
             lyricSeekOnTap = p[Keys.LYRIC_SEEK_ON_TAP] ?: true,
+            fontScope = p[Keys.FONT_SCOPE] ?: "GLOBAL",
             noticeShown = p[Keys.NOTICE_SHOWN] ?: false,
         )
     }
@@ -235,6 +239,7 @@ class SettingsStore(private val context: Context) {
         it[Keys.LYRIC_FONT_NAME] = name
     }
     suspend fun setLyricSeekOnTap(v: Boolean) = edit { it[Keys.LYRIC_SEEK_ON_TAP] = v }
+    suspend fun setFontScope(v: String) = edit { it[Keys.FONT_SCOPE] = if (v == "LYRIC") "LYRIC" else "GLOBAL" }
     suspend fun setNoticeShown(v: Boolean) = edit { it[Keys.NOTICE_SHOWN] = v }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {

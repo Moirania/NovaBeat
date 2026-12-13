@@ -2,6 +2,7 @@ package com.novabeat.music.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
@@ -28,3 +29,44 @@ val AppTypography = Typography(
     labelMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.5.sp),
     labelSmall = TextStyle(fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 16.sp, letterSpacing = 0.5.sp),
 )
+
+/**
+ * 全局字体：把自定义 family 覆盖到 15 个基线字阶与 15 个 *Emphasized 字阶，
+ * 字号 / 字重 / 行高 / 字距一律沿用 [AppTypography]，不改动 M3E 字阶数值。
+ */
+fun typographyWith(family: FontFamily?): Typography {
+    if (family == null) return AppTypography
+    fun TextStyle.with() = copy(fontFamily = family)
+    return AppTypography.copy(
+        displayLarge = AppTypography.displayLarge.with(),
+        displayMedium = AppTypography.displayMedium.with(),
+        displaySmall = AppTypography.displaySmall.with(),
+        headlineLarge = AppTypography.headlineLarge.with(),
+        headlineMedium = AppTypography.headlineMedium.with(),
+        headlineSmall = AppTypography.headlineSmall.with(),
+        titleLarge = AppTypography.titleLarge.with(),
+        titleMedium = AppTypography.titleMedium.with(),
+        titleSmall = AppTypography.titleSmall.with(),
+        bodyLarge = AppTypography.bodyLarge.with(),
+        bodyMedium = AppTypography.bodyMedium.with(),
+        bodySmall = AppTypography.bodySmall.with(),
+        labelLarge = AppTypography.labelLarge.with(),
+        labelMedium = AppTypography.labelMedium.with(),
+        labelSmall = AppTypography.labelSmall.with(),
+        displayLargeEmphasized = AppTypography.displayLargeEmphasized.with(),
+        displayMediumEmphasized = AppTypography.displayMediumEmphasized.with(),
+        displaySmallEmphasized = AppTypography.displaySmallEmphasized.with(),
+        headlineLargeEmphasized = AppTypography.headlineLargeEmphasized.with(),
+        headlineMediumEmphasized = AppTypography.headlineMediumEmphasized.with(),
+        headlineSmallEmphasized = AppTypography.headlineSmallEmphasized.with(),
+        titleLargeEmphasized = AppTypography.titleLargeEmphasized.with(),
+        titleMediumEmphasized = AppTypography.titleMediumEmphasized.with(),
+        titleSmallEmphasized = AppTypography.titleSmallEmphasized.with(),
+        bodyLargeEmphasized = AppTypography.bodyLargeEmphasized.with(),
+        bodyMediumEmphasized = AppTypography.bodyMediumEmphasized.with(),
+        bodySmallEmphasized = AppTypography.bodySmallEmphasized.with(),
+        labelLargeEmphasized = AppTypography.labelLargeEmphasized.with(),
+        labelMediumEmphasized = AppTypography.labelMediumEmphasized.with(),
+        labelSmallEmphasized = AppTypography.labelSmallEmphasized.with(),
+    )
+}

@@ -168,6 +168,8 @@ fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
         customSeed = settings.customSeed,
         pureBlack = settings.pureBlack,
         reduceMotion = settings.reduceMotion,
+        fontPath = settings.lyricFontPath,   // 历史字段名，现按 fontScope 决定作用范围
+        fontScope = settings.fontScope,
     ) {
         val motionReduced = LocalMotionLevel.current == MotionLevel.REDUCED
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {

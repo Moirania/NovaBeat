@@ -355,14 +355,14 @@ fun SettingsSheet(
                     TextButton(onClick = { vm.resetActionBarItems() }) { Text("恢复默认七个按钮") }
                 }
             }
-            item { GroupLabel("歌词字体与跳转") }
+            item { GroupLabel("全局字体与歌词跳转") }
             item {
                 SettingToggle("点击歌词跳到对应时间", "点某一行歌词即把进度条跳到该行起始时间；长按仍是复制 / 保存菜单",
                     s.lyricSeekOnTap) { vm.setLyricSeekOnTap(it) }
             }
             item {
                 Column(Modifier.padding(vertical = 4.dp)) {
-                    Text("自定义歌词字体", style = MaterialTheme.typography.titleSmall)
+                    Text("全局字体", style = MaterialTheme.typography.titleSmall)
                     Text(if (s.lyricFontName.isBlank()) "当前：系统默认字体"
                     else "当前：${s.lyricFontName}",
                         style = MaterialTheme.typography.bodySmall,
@@ -373,7 +373,19 @@ fun SettingsSheet(
                             TextButton(onClick = { vm.clearLyricFont() }) { Text("恢复默认") }
                         }
                     }
-                    Text("字体只用于歌词正文与高亮行，文件存应用私有目录，不上传；损坏文件会被拒绝。",
+                    Text("作用范围", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = s.fontScope != "LYRIC", onClick = { vm.setFontScope("GLOBAL") },
+                            label = { Text("整个应用") })
+                        FilterChip(selected = s.fontScope == "LYRIC", onClick = { vm.setFontScope("LYRIC") },
+                            label = { Text("仅歌词") })
+                    }
+                    Text(if (s.fontScope == "LYRIC")
+                        "只作用于歌词正文与高亮行，界面仍用系统字体；切换即时生效，无需重启。"
+                    else "作用于整套排版字阶（含各页面标题与歌词高亮行）；切换即时生效，无需重启。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("文件存应用私有目录，不上传；损坏文件会被拒绝。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

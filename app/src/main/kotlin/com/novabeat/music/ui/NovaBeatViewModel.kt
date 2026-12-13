@@ -1013,7 +1013,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
         settingsStore.setActionBarItems(PlayerActionBarConfig.DEFAULT_IDS)
     }
 
-    /** 导入自定义字体（.ttf / .otf），只用于歌词排版。 */
+    /** 导入全局字体（.ttf / .otf），经主题套到全部排版角色。 */
     fun importFont(uri: Uri, name: String) = viewModelScope.launch {
         val result = withContext(Dispatchers.IO) {
             FontManager.import(getApplication<Application>(), uri, name)
@@ -1022,15 +1022,23 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             snack = "字体导入失败：请选 .ttf / .otf 文件，且文件未损坏"
         } else {
             settingsStore.setLyricFont(result.first, result.second)
-            AppLog.i("Font", "已导入歌词字体：${result.second}")
-            snack = "已应用歌词字体：${result.second}"
+            AppLog.i("Font", "已导入全局字体：${result.second}")
+            snack = "已应用全局字体：${result.second}"
         }
+    }
+
+    /** 字体作用范围：GLOBAL=整应用，LYRIC=仅歌词正文与高亮行。 */
+    fun setFontScope(v: String) = viewModelScope.launch {
+        val scope = if (v == "LYRIC") "LYRIC" else "GLOBAL"
+        settingsStore.setFontScope(scope)
+        AppLog.i("Font", "字体作用范围：$scope")
+        snack = if (scope == "GLOBAL") "字体已作用于整个应用" else "字体仅作用于歌词"
     }
 
     fun clearLyricFont() = viewModelScope.launch {
         FontManager.clear()
         settingsStore.setLyricFont("", "")
-        snack = "已恢复默认歌词字体"
+        snack = "已恢复系统默认字体"
     }
     fun setVideoAspect(v: VideoAspect) = viewModelScope.launch {
         settingsStore.setVideoAspect(v)

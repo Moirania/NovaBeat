@@ -18,8 +18,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import com.novabeat.music.core.model.ThemeMode
 import com.novabeat.music.core.model.ThemePreset
+import com.novabeat.music.data.settings.FontManager
 
 /** 把 #RRGGBB 或 RRGGBB 解析为种子色，非法输入返回 null。 */
 private fun parseSeed(text: String): Color? {
@@ -125,9 +127,19 @@ fun NovaBeatTheme(
     customSeed: String = "",
     pureBlack: Boolean = false,
     reduceMotion: Boolean = false,
+    fontPath: String = "",
+    fontScope: String = "GLOBAL",
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
+    // 字体作用范围：GLOBAL 套到整套排版（30 个角色）；LYRIC 只在播放页歌词局部生效。
+    // 路径或范围变化即重建，导入后无需重启。
+    val typography = remember(fontPath, fontScope) {
+        if (fontScope == "LYRIC") AppTypography else {
+            val family = FontManager.typeface(fontPath)?.let { runCatching { FontFamily(it) }.getOrNull() }
+            typographyWith(family)
+        }
+    }
     val darkTheme = when (themeMode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
@@ -167,7 +179,7 @@ fun NovaBeatTheme(
         MaterialExpressiveTheme(
             colorScheme = scheme,
             motionScheme = MotionScheme.expressive(),
-            typography = AppTypography,
+            typography = typography,
             shapes = AppShapes,
             content = content,
         )

@@ -9,7 +9,7 @@ import java.io.FileOutputStream
 /**
  * 用户自定义字体（.ttf / .otf）。
  *
- * 文件通过 SAF 复制到应用私有目录后由系统 [Typeface] 解析，只用于歌词排版；
+ * 文件通过 SAF 复制到应用私有目录后由系统 [Typeface] 解析，经主题套到全部排版角色；
  * 不读取系统字体目录、不写入外部存储、不上传。解析失败的文件直接删掉不落盘。
  */
 object FontManager {

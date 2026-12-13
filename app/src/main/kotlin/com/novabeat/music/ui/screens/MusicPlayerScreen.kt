@@ -233,7 +233,7 @@ fun MusicPlayerScreen(vm: NovaBeatViewModel, onBack: () -> Unit) {
         val gap = (maxHeight * 0.010f).coerceIn(4.dp, 12.dp)
         val narrow = maxWidth < 380.dp
         // 分开模式字号显著放大，解决「歌词太小、上面太空」。
-        // 自定义字体只作用于歌词正文与高亮行，不动主题排版字阶。
+        // 仅歌词范围：局部套用；全局范围：主题已套同一字体，此处同源覆盖不改变字阶。
         val lyricFontFamily: FontFamily? = remember(settings.lyricFontPath) {
             FontManager.typeface(settings.lyricFontPath)?.let { runCatching { FontFamily(it) }.getOrNull() }
         }
