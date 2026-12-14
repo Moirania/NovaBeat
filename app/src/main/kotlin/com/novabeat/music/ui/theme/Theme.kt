@@ -18,7 +18,6 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -183,10 +182,10 @@ private fun ThemeLayer(
  */
 private class RevealCircleShape(
     private val center: Offset,
-    private val fraction: State<Float>,
+    private val fraction: () -> Float,
 ) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
-        Outline.Generic(Path().apply { addOval(Rect(center, farthestCornerRadius(center, size) * fraction.value)) })
+        Outline.Generic(Path().apply { addOval(Rect(center, farthestCornerRadius(center, size) * fraction())) })
 }
 
 /**
@@ -198,7 +197,7 @@ private fun RadialThemeSurface(
     baseScheme: ColorScheme,
     revealScheme: ColorScheme,
     center: Offset?,
-    revealProgress: State<Float>,
+    revealFraction: () -> Float,
     typography: Typography,
     shapes: Shapes,
     level: MotionLevel,
@@ -206,8 +205,8 @@ private fun RadialThemeSurface(
 ) {
     Box(Modifier.fillMaxSize()) {
         ThemeLayer(baseScheme, typography, shapes, level, preview = false, content = content)
-        if (center != null && revealProgress.value < 1f) {
-            Box(Modifier.fillMaxSize().clip(RevealCircleShape(center, revealProgress))) {
+        if (center != null) {
+            Box(Modifier.fillMaxSize().clip(RevealCircleShape(center, revealFraction))) {
                 ThemeLayer(revealScheme, typography, shapes, level, preview = true, content = content)
             }
         }
@@ -343,7 +342,7 @@ fun NovaBeatTheme(
                 baseScheme = base,
                 revealScheme = target,
                 center = revealCenter,
-                revealProgress = revealProgress,
+                revealFraction = { revealProgress.value },
                 typography = typography,
                 shapes = AppShapes,
                 level = level,
