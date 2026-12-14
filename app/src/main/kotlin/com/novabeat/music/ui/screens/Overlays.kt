@@ -20,11 +20,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.unit.Dp
 import com.novabeat.music.ui.theme.motionEffects
+import com.novabeat.music.ui.theme.motionSpatial
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -240,20 +245,37 @@ fun SettingsSheet(
                 }
             }
             item(key = "cat_界面与个性化") {
-                SettingsCategoryCard("界面与个性化", 3, expandedCategory == "界面与个性化") {
+                SettingsCategoryCard("界面与个性化", 3, expandedCategory == "界面与个性化", Modifier.animateItem()) {
                     expandedCategory = if (expandedCategory == "界面与个性化") null else "界面与个性化"
                 }
             }
             if (expandedCategory == "界面与个性化") {
-                item(key = "sub_个人资料") { SettingsGroupHeader("个人资料") }
+                item(key = "sub_个人资料") { SettingsGroupHeader("个人资料", Modifier.animateItem()) }
             item { ProfileBlock(s, onPick = { avatarLauncher.launch("image/*") }, onClear = { vm.setAvatarUri("") }) }
             item { NameField(s.displayName) { vm.setDisplayName(it) } }
-                item(key = "sub_外观") { SettingsGroupHeader("外观") }
+                item(key = "sub_外观") { SettingsGroupHeader("外观", Modifier.animateItem()) }
             items(ThemeMode.entries.toList(), key = { it.name }) { mode ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                val selected = s.themeMode == mode
+                // 选中态容器与文字色走 effects spec：无过冲，减弱动效时 snap()。
+                val rowBg by animateColorAsState(
+                    if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                    motionEffects(), label = "themeModeBg",
+                )
+                val rowFg by animateColorAsState(
+                    if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+                        else MaterialTheme.colorScheme.onSurface,
+                    motionEffects(), label = "themeModeFg",
+                )
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .clip(MaterialTheme.shapes.small).background(rowBg)
+                        .clickable(role = Role.RadioButton) { vm.setTheme(mode) }
+                        .padding(horizontal = Spacing.space100),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(when (mode) { ThemeMode.SYSTEM -> "跟随系统"; ThemeMode.LIGHT -> "浅色"; ThemeMode.DARK -> "深色" },
-                        modifier = Modifier.weight(1f))
-                    RadioButton(selected = s.themeMode == mode, onClick = { vm.setTheme(mode) })
+                        color = rowFg, modifier = Modifier.weight(1f))
+                    RadioButton(selected = selected, onClick = { vm.setTheme(mode) })
                 }
             }
             item { SubLabel("主题配色") }
@@ -266,10 +288,18 @@ fun SettingsSheet(
                                 .clickable(role = Role.Button) {
                                     vm.setCustomSeed(""); vm.setThemePreset(preset)
                                 }) {
-                            Box(Modifier.size(44.dp).clip(CircleShape).background(seedColor(preset.seedHex)),
+                            val ring by animateColorAsState(
+                                if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outlineVariant,
+                                motionEffects(), label = "presetRing",
+                            )
+                            Box(Modifier.size(44.dp).clip(CircleShape).background(seedColor(preset.seedHex))
+                                .border(2.dp, ring, CircleShape),
                                 contentAlignment = Alignment.Center) {
-                                if (selected) Icon(Icons.Filled.Check, contentDescription = "已选中",
-                                    tint = Color.White)
+                                // 勾选淡入淡出为透明度效果，平台默认 fade 无过冲（手册 7.1）。
+                                AnimatedVisibility(visible = selected) {
+                                    Icon(Icons.Filled.Check, contentDescription = "已选中", tint = Color.White)
+                                }
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(preset.label, style = MaterialTheme.typography.labelSmall, maxLines = 1,
@@ -282,7 +312,7 @@ fun SettingsSheet(
             item { SettingToggle("纯黑背景（深色模式）", "深色下背景与表面使用纯黑", s.pureBlack) { vm.setPureBlack(it) } }
             item { SettingToggle("Android Monet 动态取色", "开启后主题预设与自定义色不生效", s.dynamicColor) { vm.setDynamic(it) } }
             item { SettingToggle("减弱动态效果", "非必要动画退化为即时状态", s.reduceMotion) { vm.setReduceMotion(it) } }
-                item(key = "sub_全局字体与歌词跳转") { SettingsGroupHeader("全局字体与歌词跳转") }
+                item(key = "sub_全局字体与歌词跳转") { SettingsGroupHeader("全局字体与歌词跳转", Modifier.animateItem()) }
             item {
                 SettingToggle("点击歌词跳到对应时间", "点某一行歌词即把进度条跳到该行起始时间；长按仍是复制 / 保存菜单",
                     s.lyricSeekOnTap) { vm.setLyricSeekOnTap(it) }
@@ -326,12 +356,12 @@ fun SettingsSheet(
             }
             }
             item(key = "cat_播放与歌词") {
-                SettingsCategoryCard("播放与歌词", 4, expandedCategory == "播放与歌词") {
+                SettingsCategoryCard("播放与歌词", 4, expandedCategory == "播放与歌词", Modifier.animateItem()) {
                     expandedCategory = if (expandedCategory == "播放与歌词") null else "播放与歌词"
                 }
             }
             if (expandedCategory == "播放与歌词") {
-                item(key = "sub_播放页与歌词") { SettingsGroupHeader("播放页与歌词") }
+                item(key = "sub_播放页与歌词") { SettingsGroupHeader("播放页与歌词", Modifier.animateItem()) }
             item {
                 Column(Modifier.padding(vertical = 4.dp)) {
                     Text("封面与歌词显示方式", style = MaterialTheme.typography.titleSmall)
@@ -422,7 +452,7 @@ fun SettingsSheet(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-                item(key = "sub_播放页快捷按钮栏") { SettingsGroupHeader("播放页快捷按钮栏") }
+                item(key = "sub_播放页快捷按钮栏") { SettingsGroupHeader("播放页快捷按钮栏", Modifier.animateItem()) }
             item {
                 SettingToggle("显示快捷按钮栏", "就是播放页底部那一排：下载 / 加入歌单 / 音量 / 输出设备 / 倍速 / 队列 / 更多",
                     s.actionBarVisible) { vm.setActionBarVisible(it) }
@@ -456,7 +486,7 @@ fun SettingsSheet(
                     TextButton(onClick = { vm.resetActionBarItems() }) { Text("恢复默认七个按钮") }
                 }
             }
-                item(key = "sub_B站播放") { SettingsGroupHeader("B站播放") }
+                item(key = "sub_B站播放") { SettingsGroupHeader("B站播放", Modifier.animateItem()) }
             item { SettingToggle("显示视频画面（音频 + 画面）",
                 "关闭时只取 dash.audio 纯音频；开启时优先用合并流，拿不到就拼 dash 的 video+audio，避免黑屏。切换后重新点歌生效。部分高码率仍需 Cookie。",
                 s.biliVideoMode) { vm.setBiliVideoMode(it) } }
@@ -480,7 +510,7 @@ fun SettingsSheet(
             item { Text("搜索框直接输入 BV 号也能展开该视频的全部分 P。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                item(key = "sub_系统媒体卡片 / 流体云") { SettingsGroupHeader("系统媒体卡片 / 流体云") }
+                item(key = "sub_系统媒体卡片 / 流体云") { SettingsGroupHeader("系统媒体卡片 / 流体云", Modifier.animateItem()) }
             item {
                 val vendor = remember { OemLiveCapsule.detect() }
                 SettingToggle("流体云 / 灵动岛 兼容模式",
@@ -489,12 +519,12 @@ fun SettingsSheet(
             }
             }
             item(key = "cat_音源与账号") {
-                SettingsCategoryCard("音源与账号", 8, expandedCategory == "音源与账号") {
+                SettingsCategoryCard("音源与账号", 8, expandedCategory == "音源与账号", Modifier.animateItem()) {
                     expandedCategory = if (expandedCategory == "音源与账号") null else "音源与账号"
                 }
             }
             if (expandedCategory == "音源与账号") {
-                item(key = "sub_账号登录（扫码）") { SettingsGroupHeader("账号登录（扫码）") }
+                item(key = "sub_账号登录（扫码）") { SettingsGroupHeader("账号登录（扫码）", Modifier.animateItem()) }
             item {
                 Text("扫码登录后 Cookie 只保存在本机，用于按你自己的账号权限取流。"
                     + "登录逻辑移植自 NeriPlayer（GPL-3.0），不上传任何凭据。",
@@ -515,7 +545,7 @@ fun SettingsSheet(
                 }, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-                item(key = "sub_YouTube Music 登录") { SettingsGroupHeader("YouTube Music 登录") }
+                item(key = "sub_YouTube Music 登录") { SettingsGroupHeader("YouTube Music 登录", Modifier.animateItem()) }
             item {
                 Text("网页登录后读取该域 Cookie 存本机；也可手动粘贴 Cookie（支持 cookie: 开头的请求头）。"
                     + "Cookie 只用于你自己的账号会话请求，不上传、不写日志。"
@@ -577,7 +607,7 @@ fun SettingsSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-                item(key = "sub_自建音乐服务器（Subsonic / Navidrome）") { SettingsGroupHeader("自建音乐服务器（Subsonic / Navidrome）") }
+                item(key = "sub_自建音乐服务器（Subsonic / Navidrome）") { SettingsGroupHeader("自建音乐服务器（Subsonic / Navidrome）", Modifier.animateItem()) }
             item {
                 Text("填自己的服务器地址和账号；检索走 search3、取流走 stream，凭据只发给该地址。"
                     + "NeriPlayer 用的是自研服务器协议，未逐文件移植，这里按公开 Subsonic 协议实现同类能力。",
@@ -585,7 +615,7 @@ fun SettingsSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             item { ServerConfigBlock(s, vm) }
-                item(key = "sub_音源配置") { SettingsGroupHeader("音源配置") }
+                item(key = "sub_音源配置") { SettingsGroupHeader("音源配置", Modifier.animateItem()) }
             item { Field("网易云 Cookie（可选）", s.neteaseCookie, "仅保存在本机") { vm.setNeteaseCookie(it) } }
             item { Field("哔哩哔哩 SESSDATA（可选）", s.biliCookie, "提高音频码率") { vm.setBiliCookie(it) } }
             item { Field("备用音源接口地址", s.backupBase, "第三方 HTTP 接口") { vm.setBackupBase(it) } }
@@ -599,7 +629,7 @@ fun SettingsSheet(
                     }
                 }
             }
-                item(key = "sub_自定义音源与本地文件") { SettingsGroupHeader("自定义音源与本地文件") }
+                item(key = "sub_自定义音源与本地文件") { SettingsGroupHeader("自定义音源与本地文件", Modifier.animateItem()) }
             if (vm.sourceImport != SourceImportState.IDLE) {
                 item { SourceImportProgress(vm.sourceImport) { vm.dismissSourceImport() } }
             }
@@ -671,7 +701,7 @@ fun SettingsSheet(
                     }
                 }
             }
-                item(key = "sub_星光音源 · MusicFree 插件") { SettingsGroupHeader("星光音源 · MusicFree 插件") }
+                item(key = "sub_星光音源 · MusicFree 插件") { SettingsGroupHeader("星光音源 · MusicFree 插件", Modifier.animateItem()) }
             item {
                 Text("导入公开订阅索引后，插件会同时提供搜索与播放直链；首页「为你推荐」"
                     + "不用手动搜索，进 App 就自动出一批可播曲目。"
@@ -697,7 +727,7 @@ fun SettingsSheet(
                     TextButton(onClick = { vm.openMfAgreement() }) { Text("查看权属声明", maxLines = 1) }
                 }
             }
-                item(key = "sub_插件用户变量") { SettingsGroupHeader("插件用户变量") }
+                item(key = "sub_插件用户变量") { SettingsGroupHeader("插件用户变量", Modifier.animateItem()) }
             item {
                 Text("WebDAV / Navidrome 这类插件要读服务器地址。每行一条 key=value，"
                     + "保存后重新搜索生效；只存本机，不会写进日志。",
@@ -716,7 +746,7 @@ fun SettingsSheet(
                     Button(onClick = { vm.saveMfUserVars(varsText) }) { Text("保存用户变量") }
                 }
             }
-                item(key = "sub_洛雪 / LX 脚本音源") { SettingsGroupHeader("洛雪 / LX 脚本音源") }
+                item(key = "sub_洛雪 / LX 脚本音源") { SettingsGroupHeader("洛雪 / LX 脚本音源", Modifier.animateItem()) }
             item {
                 Text("导入 .js 音源脚本时，会在隔离的 WebView 运行时里按官方自定义源协议执行："
                     + "脚本只获得「按它指定的 URL 发 HTTP 请求」和本地计算能力，不接触文件、账号或应用内部对象。"
@@ -788,12 +818,12 @@ fun SettingsSheet(
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             item(key = "cat_曲库与列表") {
-                SettingsCategoryCard("曲库与列表", 3, expandedCategory == "曲库与列表") {
+                SettingsCategoryCard("曲库与列表", 3, expandedCategory == "曲库与列表", Modifier.animateItem()) {
                     expandedCategory = if (expandedCategory == "曲库与列表") null else "曲库与列表"
                 }
             }
             if (expandedCategory == "曲库与列表") {
-                item(key = "sub_媒体库文件夹") { SettingsGroupHeader("媒体库文件夹") }
+                item(key = "sub_媒体库文件夹") { SettingsGroupHeader("媒体库文件夹", Modifier.animateItem()) }
             item {
                 Text("默认扫描全部本地音频。添加文件夹后，只把这些目录作为媒体库，"
                     + "通过系统文件选择器授权，无需存储权限。",
@@ -826,7 +856,7 @@ fun SettingsSheet(
                     }
                 }
             }
-                item(key = "sub_歌曲列表与推荐池") { SettingsGroupHeader("歌曲列表与推荐池") }
+                item(key = "sub_歌曲列表与推荐池") { SettingsGroupHeader("歌曲列表与推荐池", Modifier.animateItem()) }
             item {
                 Text("首页「为你推荐」与搜索列表的条数、来源都可以自己定；导入的 BV / 收藏夹曲目会存成本机列表，直接当首页推荐用。",
                     style = MaterialTheme.typography.bodySmall,
@@ -894,7 +924,7 @@ fun SettingsSheet(
                     }
                 }
             }
-                item(key = "sub_B站 BV 号 / 收藏夹导入") { SettingsGroupHeader("B站 BV 号 / 收藏夹导入") }
+                item(key = "sub_B站 BV 号 / 收藏夹导入") { SettingsGroupHeader("B站 BV 号 / 收藏夹导入", Modifier.animateItem()) }
             item {
                 Text("粘贴 BV 号、视频链接、收藏夹链接（带 fid= 或 media_id=）或纯数字收藏夹 ID；"
                     + "多 P 视频会展开成逐 P 列表，勾选后加入推荐池或直接进播放队列。",
@@ -936,12 +966,12 @@ fun SettingsSheet(
             }
             }
             item(key = "cat_诊断与调试") {
-                SettingsCategoryCard("诊断与调试", 1, expandedCategory == "诊断与调试") {
+                SettingsCategoryCard("诊断与调试", 1, expandedCategory == "诊断与调试", Modifier.animateItem()) {
                     expandedCategory = if (expandedCategory == "诊断与调试") null else "诊断与调试"
                 }
             }
             if (expandedCategory == "诊断与调试") {
-                item(key = "sub_连接测试与调试日志") { SettingsGroupHeader("连接测试与调试日志") }
+                item(key = "sub_连接测试与调试日志") { SettingsGroupHeader("连接测试与调试日志", Modifier.animateItem()) }
             item {
                 Text("搜不到歌时先跑一次连接测试，会逐段检查索引、脚本下载、运行时装载与 search 结果；"
                     + "完整过程可导出 .log 文件发回定位。日志不含账号、Cookie 与完整直链。",
@@ -1010,12 +1040,12 @@ fun SettingsSheet(
             }
             }
             item(key = "cat_关于与反馈") {
-                SettingsCategoryCard("关于与反馈", 1, expandedCategory == "关于与反馈") {
+                SettingsCategoryCard("关于与反馈", 1, expandedCategory == "关于与反馈", Modifier.animateItem()) {
                     expandedCategory = if (expandedCategory == "关于与反馈") null else "关于与反馈"
                 }
             }
             if (expandedCategory == "关于与反馈") {
-                item(key = "sub_关于") { SettingsGroupHeader("关于") }
+                item(key = "sub_关于") { SettingsGroupHeader("关于", Modifier.animateItem()) }
             item {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .clickable(role = Role.Button, onClick = { onDismiss(); vm.openWelcomeNotice() }),
@@ -1229,14 +1259,18 @@ private fun MfTestCard(state: MfTestState, onDismiss: () -> Unit) {
 /** 一级大类卡片：M3E「用容器收纳」。收起 surfaceContainerLow，展开抬到 surfaceContainer；
  *  圆角取官方 shapes.medium（卡片 12dp），色值全部走角色，不写死 hex。
  *  设置页属工具型高密度界面，颜色过渡按 Standard 口径用 motionEffects()，无空间过冲。 */
-@Composable private fun SettingsCategoryCard(text: String, groupCount: Int, expanded: Boolean, onToggle: () -> Unit) {
+@Composable private fun SettingsCategoryCard(
+    text: String, groupCount: Int, expanded: Boolean, modifier: Modifier = Modifier, onToggle: () -> Unit,
+) {
     val container by animateColorAsState(
         if (expanded) MaterialTheme.colorScheme.surfaceContainer
             else MaterialTheme.colorScheme.surfaceContainerLow,
         motionEffects(), label = "categoryContainer",
     )
+    // 展开 / 收起是空间运动：用官方 fastSpatialSpec，降级时 snap()，不做颜色过冲。
+    val arrowRotation by animateFloatAsState(if (expanded) 180f else 0f, motionSpatial(), label = "categoryArrow")
     Surface(color = container, shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth()) {
+        modifier = modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp)
                 .clickable(role = Role.Button, onClick = onToggle)
@@ -1250,27 +1284,31 @@ private fun MfTestCard(state: MfTestState, onDismiss: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Icon(
-                if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                Icons.Filled.KeyboardArrowDown,
                 contentDescription = if (expanded) "收起「$text」" else "展开「$text」",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.rotate(arrowRotation),
             )
         }
     }
 }
 
-/** 二级组标签：surfaceContainerHigh 胶囊（shapes.small = chip 8dp）+ 变体色 labelLarge，
- *  只作归类标注，不与一级卡片抢层级；细线用 outlineVariant，不加装饰形。 */
-@Composable private fun SettingsGroupHeader(text: String) {
+/** 二级组标签：———文字——— 居中对称。左右细线等宽（各 weight(1f)），
+ *  surfaceContainerHigh 胶囊（shapes.small = chip 8dp）+ 变体色 labelLarge；
+ *  细线用 outlineVariant，不加装饰形，不与一级卡片抢层级。 */
+@Composable private fun SettingsGroupHeader(text: String, modifier: Modifier = Modifier) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) {
+        shape = MaterialTheme.shapes.small, modifier = modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 40.dp)
                 .padding(horizontal = Spacing.space200, vertical = Spacing.space50),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.space150),
         ) {
+            Box(Modifier.weight(1f).height(1.dp)
+                .background(MaterialTheme.colorScheme.outlineVariant))
             Text(text, style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.width(Spacing.space150))
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             Box(Modifier.weight(1f).height(1.dp)
                 .background(MaterialTheme.colorScheme.outlineVariant))
         }
