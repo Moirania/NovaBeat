@@ -1,9 +1,9 @@
 package com.novabeat.music.ui.theme
 
 import android.os.Build
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
@@ -14,9 +14,13 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import com.novabeat.music.core.model.ThemeMode
@@ -114,10 +118,47 @@ private fun schemeFromSeed(seed: Color, dark: Boolean, pureBlack: Boolean): Colo
     ).let(common)
 }
 
+/** 一次颜色过渡的起点与终点色板。 */
+private data class SchemePair(val from: ColorScheme, val to: ColorScheme)
+
+/** 30 个主要语义角色用同一个进度做线性插值：每帧只算一次，角色之间严格同步。 */
+private fun lerpColorScheme(from: ColorScheme, to: ColorScheme, f: Float): ColorScheme = to.copy(
+    primary = lerp(from.primary, to.primary, f),
+    onPrimary = lerp(from.onPrimary, to.onPrimary, f),
+    primaryContainer = lerp(from.primaryContainer, to.primaryContainer, f),
+    onPrimaryContainer = lerp(from.onPrimaryContainer, to.onPrimaryContainer, f),
+    secondary = lerp(from.secondary, to.secondary, f),
+    onSecondary = lerp(from.onSecondary, to.onSecondary, f),
+    secondaryContainer = lerp(from.secondaryContainer, to.secondaryContainer, f),
+    onSecondaryContainer = lerp(from.onSecondaryContainer, to.onSecondaryContainer, f),
+    tertiary = lerp(from.tertiary, to.tertiary, f),
+    onTertiary = lerp(from.onTertiary, to.onTertiary, f),
+    tertiaryContainer = lerp(from.tertiaryContainer, to.tertiaryContainer, f),
+    onTertiaryContainer = lerp(from.onTertiaryContainer, to.onTertiaryContainer, f),
+    background = lerp(from.background, to.background, f),
+    onBackground = lerp(from.onBackground, to.onBackground, f),
+    surface = lerp(from.surface, to.surface, f),
+    onSurface = lerp(from.onSurface, to.onSurface, f),
+    surfaceVariant = lerp(from.surfaceVariant, to.surfaceVariant, f),
+    onSurfaceVariant = lerp(from.onSurfaceVariant, to.onSurfaceVariant, f),
+    surfaceContainer = lerp(from.surfaceContainer, to.surfaceContainer, f),
+    surfaceContainerHigh = lerp(from.surfaceContainerHigh, to.surfaceContainerHigh, f),
+    surfaceContainerHighest = lerp(from.surfaceContainerHighest, to.surfaceContainerHighest, f),
+    outline = lerp(from.outline, to.outline, f),
+    outlineVariant = lerp(from.outlineVariant, to.outlineVariant, f),
+    error = lerp(from.error, to.error, f),
+    onError = lerp(from.onError, to.onError, f),
+    errorContainer = lerp(from.errorContainer, to.errorContainer, f),
+    onErrorContainer = lerp(from.onErrorContainer, to.onErrorContainer, f),
+    surfaceTint = lerp(from.surfaceTint, to.surfaceTint, f),
+    inversePrimary = lerp(from.inversePrimary, to.inversePrimary, f),
+    scrim = lerp(from.scrim, to.scrim, f),
+)
+
 /**
  * Material 3 Expressive 主题入口。
- * 切换明暗 / 换预设 / 改自定义种子色 / 纯黑 / Monet 时，主要语义角色统一按
- * slow effects 弹簧插值（阻尼 1.0，不过冲）；减弱动态效果时退化为即时切换。
+ * 切换明暗 / 换预设 / 改自定义种子色 / 纯黑 / Monet 时，30 个主要语义角色由
+ * 同一个进度统一插值（220ms 短 tween，不过冲）；减弱动态效果时退化为即时切换。
  */
 @Composable
 fun NovaBeatTheme(
@@ -154,76 +195,29 @@ fun NovaBeatTheme(
 
     // 用户设置 + 系统「移除动画」+ 低内存设备统一降级（手册 6.7 / 10.6）。
     val level = rememberMotionLevel(reduceMotion)
-    // 整屏变色属大面积效果：用手册 7.1 的 slow effects（damping 1.0 / stiffness 800），
-    // 颜色与透明度永不过冲；减弱动效时 snap()。
-    val spec: androidx.compose.animation.core.AnimationSpec<Color> =
-        if (level == MotionLevel.REDUCED) snap<Color>()
-        else spring<Color>(dampingRatio = 1f, stiffness = 800f)
-    val primary by animateColorAsState(target.primary, spec, label = "primary")
-    val onPrimary by animateColorAsState(target.onPrimary, spec, label = "onPrimary")
-    val primaryContainer by animateColorAsState(target.primaryContainer, spec, label = "primaryContainer")
-    val onPrimaryContainer by animateColorAsState(target.onPrimaryContainer, spec, label = "onPrimaryContainer")
-    val secondary by animateColorAsState(target.secondary, spec, label = "secondary")
-    val onSecondary by animateColorAsState(target.onSecondary, spec, label = "onSecondary")
-    val secondaryContainer by animateColorAsState(target.secondaryContainer, spec, label = "secondaryContainer")
-    val onSecondaryContainer by animateColorAsState(target.onSecondaryContainer, spec, label = "onSecondaryContainer")
-    val tertiary by animateColorAsState(target.tertiary, spec, label = "tertiary")
-    val onTertiary by animateColorAsState(target.onTertiary, spec, label = "onTertiary")
-    val tertiaryContainer by animateColorAsState(target.tertiaryContainer, spec, label = "tertiaryContainer")
-    val onTertiaryContainer by animateColorAsState(target.onTertiaryContainer, spec, label = "onTertiaryContainer")
-    val background by animateColorAsState(target.background, spec, label = "background")
-    val onBackground by animateColorAsState(target.onBackground, spec, label = "onBackground")
-    val surface by animateColorAsState(target.surface, spec, label = "surface")
-    val onSurface by animateColorAsState(target.onSurface, spec, label = "onSurface")
-    val surfaceVariant by animateColorAsState(target.surfaceVariant, spec, label = "surfaceVariant")
-    val onSurfaceVariant by animateColorAsState(target.onSurfaceVariant, spec, label = "onSurfaceVariant")
-    val surfaceContainer by animateColorAsState(target.surfaceContainer, spec, label = "surfaceContainer")
-    val surfaceContainerHigh by animateColorAsState(target.surfaceContainerHigh, spec, label = "surfaceContainerHigh")
-    val surfaceContainerHighest by animateColorAsState(target.surfaceContainerHighest, spec, label = "surfaceContainerHighest")
-    val outline by animateColorAsState(target.outline, spec, label = "outline")
-    val outlineVariant by animateColorAsState(target.outlineVariant, spec, label = "outlineVariant")
-    val error by animateColorAsState(target.error, spec, label = "error")
-    val onError by animateColorAsState(target.onError, spec, label = "onError")
-    val errorContainer by animateColorAsState(target.errorContainer, spec, label = "errorContainer")
-    val onErrorContainer by animateColorAsState(target.onErrorContainer, spec, label = "onErrorContainer")
-    val surfaceTint by animateColorAsState(target.surfaceTint, spec, label = "surfaceTint")
-    val inversePrimary by animateColorAsState(target.inversePrimary, spec, label = "inversePrimary")
-    val scrim by animateColorAsState(target.scrim, spec, label = "scrim")
 
-    // 明暗 / 预设 / 自定义种子色 / 纯黑 / Monet 切换时，主要语义角色一起插值，
-    // 不再出现「少数角色渐变、其余瞬间跳变」的割裂感。
-    val scheme = target.copy(
-        primary = primary,
-        onPrimary = onPrimary,
-        primaryContainer = primaryContainer,
-        onPrimaryContainer = onPrimaryContainer,
-        secondary = secondary,
-        onSecondary = onSecondary,
-        secondaryContainer = secondaryContainer,
-        onSecondaryContainer = onSecondaryContainer,
-        tertiary = tertiary,
-        onTertiary = onTertiary,
-        tertiaryContainer = tertiaryContainer,
-        onTertiaryContainer = onTertiaryContainer,
-        background = background,
-        onBackground = onBackground,
-        surface = surface,
-        onSurface = onSurface,
-        surfaceVariant = surfaceVariant,
-        onSurfaceVariant = onSurfaceVariant,
-        surfaceContainer = surfaceContainer,
-        surfaceContainerHigh = surfaceContainerHigh,
-        surfaceContainerHighest = surfaceContainerHighest,
-        outline = outline,
-        outlineVariant = outlineVariant,
-        error = error,
-        onError = onError,
-        errorContainer = errorContainer,
-        onErrorContainer = onErrorContainer,
-        surfaceTint = surfaceTint,
-        inversePrimary = inversePrimary,
-        scrim = scrim,
-    )
+    // 关键：整屏变色只用 1 个 Animatable 进度驱动，30 个角色同一帧一起 lerp。
+    // 旧实现是 30 路独立 animateColorAsState，各自 launch / 各自收敛 / 各自触发重组，
+    // 弹簧长尾 + 同帧多次 invalidate 就是「实际不掉帧、视觉却一顿一顿」的来源。
+    // 效果属性（颜色 / 透明度）禁止过冲，用短 tween 收得利落，与 Motion.motionEffects() 同口径。
+    var pair by remember { mutableStateOf(SchemePair(target, target)) }
+    val progress = remember { Animatable(1f) }
+    val displayed = if (progress.value >= 1f) pair.to
+        else lerpColorScheme(pair.from, pair.to, progress.value)
+
+    LaunchedEffect(target, level) {
+        // 从当前显示色起跳，连点 / 中途再切换都不会回跳到旧起点。
+        val cur = displayed
+        if (level == MotionLevel.REDUCED) {
+            pair = SchemePair(target, target)
+            progress.snapTo(1f)
+        } else {
+            pair = SchemePair(cur, target)
+            progress.snapTo(0f)
+            progress.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
+        }
+    }
+    val scheme = displayed
 
     // 官方 MotionScheme 保留 expressive；降级由 LocalMotionLevel 让每个组件
     // 把 spec 换成 snap()，不替换成未经核验的主题 API。
