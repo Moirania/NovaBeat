@@ -21,7 +21,7 @@ import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.animation.core.animateColorAsState
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.unit.Dp
 import com.novabeat.music.ui.theme.motionEffects
