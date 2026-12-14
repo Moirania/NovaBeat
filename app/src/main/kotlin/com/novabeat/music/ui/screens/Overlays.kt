@@ -22,11 +22,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import com.novabeat.music.ui.theme.motionEffects
 import com.novabeat.music.ui.theme.motionSpatial
@@ -296,10 +296,21 @@ fun SettingsSheet(
                             Box(Modifier.size(44.dp).clip(CircleShape).background(seedColor(preset.seedHex))
                                 .border(2.dp, ring, CircleShape),
                                 contentAlignment = Alignment.Center) {
-                                // 勾选淡入淡出为透明度效果，平台默认 fade 无过冲（手册 7.1）。
-                                AnimatedVisibility(visible = selected) {
-                                    Icon(Icons.Filled.Check, contentDescription = "已选中", tint = Color.White)
-                                }
+                                // 透明度走 effects spec（无过冲），缩放置走 spatial spec；
+                                // 用 graphicsLayer 而非 AnimatedVisibility，避开 ColumnScope 隐式 receiver 歧义。
+                                val checkAlpha by animateFloatAsState(
+                                    if (selected) 1f else 0f, motionEffects(), label = "presetCheckAlpha",
+                                )
+                                val checkScale by animateFloatAsState(
+                                    if (selected) 1f else 0.6f, motionSpatial(), label = "presetCheckScale",
+                                )
+                                Icon(Icons.Filled.Check,
+                                    contentDescription = if (selected) "已选中" else null,
+                                    tint = Color.White,
+                                    modifier = Modifier.graphicsLayer {
+                                        alpha = checkAlpha
+                                        scaleX = checkScale; scaleY = checkScale
+                                    })
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(preset.label, style = MaterialTheme.typography.labelSmall, maxLines = 1,
