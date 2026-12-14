@@ -21,6 +21,10 @@ import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.animateColorAsState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.unit.Dp
+import com.novabeat.music.ui.theme.motionEffects
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -109,28 +113,27 @@ import com.novabeat.music.ui.components.TrackRow
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.VolumeUp
 
-/** 设置页分组清单：折叠、吸顶与「全部收起」共用同一顺序（设计决策，非 M3 规范值）。 */
-private val SETTINGS_GROUPS = listOf(
-    "个人资料",
-    "外观",
-    "播放页与歌词",
-    "播放页快捷按钮栏",
-    "全局字体与歌词跳转",
-    "媒体库文件夹",
-    "账号登录（扫码）",
-    "YouTube Music 登录",
-    "自建音乐服务器（Subsonic / Navidrome）",
-    "音源配置",
-    "自定义音源与本地文件",
-    "星光音源 · MusicFree 插件",
-    "插件用户变量",
-    "连接测试与调试日志",
-    "洛雪 / LX 脚本音源",
-    "歌曲列表与推荐池",
-    "B站 BV 号 / 收藏夹导入",
-    "系统媒体卡片 / 流体云",
-    "B站播放",
-    "关于",
+/** M3E 8.1 间距 token：设置页只用这些档位，不出现例外值。 */
+private object Spacing {
+    val space50 = 4.dp
+    val space100 = 8.dp
+    val space150 = 12.dp
+    val space200 = 16.dp
+}
+
+/** M3E 8.2 页边距：Compact 16dp，Medium 及以上 24dp；Expanded 以上内容限宽 640dp。 */
+private const val COMPACT_PAGE_MARGIN = 16
+private const val MEDIUM_PAGE_MARGIN = 24
+private const val EXPANDED_CONTENT_MAX = 640
+
+/** 两级目录：6 个大类收纳 20 组，默认全收起，一次只展开一类（设计决策，非 M3E token）。 */
+private val SETTINGS_CATEGORIES: List<Pair<String, List<String>>> = listOf(
+    "界面与个性化" to listOf("个人资料", "外观", "全局字体与歌词跳转"),
+    "播放与歌词" to listOf("播放页与歌词", "播放页快捷按钮栏", "B站播放", "系统媒体卡片 / 流体云"),
+    "音源与账号" to listOf("账号登录（扫码）", "YouTube Music 登录", "自建音乐服务器（Subsonic / Navidrome）", "音源配置", "自定义音源与本地文件", "星光音源 · MusicFree 插件", "插件用户变量", "洛雪 / LX 脚本音源"),
+    "曲库与列表" to listOf("媒体库文件夹", "歌曲列表与推荐池", "B站 BV 号 / 收藏夹导入"),
+    "诊断与调试" to listOf("连接测试与调试日志"),
+    "关于与反馈" to listOf("关于"),
 )
 
 private fun seedColor(hex: String): Color = runCatching {
@@ -150,6 +153,8 @@ fun SettingsSheet(
 ) {
     val s by vm.settings.collectAsState()
     val context = LocalContext.current
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val pageMarginDp = if (screenWidthDp >= 600) MEDIUM_PAGE_MARGIN.dp else COMPACT_PAGE_MARGIN.dp
     val sheetHeight = (LocalConfiguration.current.screenHeightDp * 0.86f).coerceAtMost(760f).dp
     val avatarLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let {
@@ -181,8 +186,8 @@ fun SettingsSheet(
             vm.addLibraryFolder(it.toString())
         }
     }
-    // 分组折叠：默认全展开；收起后只留吸顶标题，长列表不再一屏堆到底。
-    var collapsedGroups by remember { mutableStateOf(setOf<String>()) }
+    // 手风琴目录：默认全收起，首屏只有 6 行大类；一次只展开一类。
+    var expandedCategory by remember { mutableStateOf<String?>(null) }
     var showAddSource by remember { mutableStateOf(false) }
     var showPasteIndex by remember { mutableStateOf(false) }
     var pasteIndex by remember { mutableStateOf("") }
@@ -214,36 +219,36 @@ fun SettingsSheet(
         // 会被 sheet 完全盖住，设置页里所有反馈看起来都像「没反应」。
         Box(Modifier.fillMaxWidth().height(sheetHeight)) {
             LazyColumn(
-            Modifier.fillMaxSize().padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            Modifier.fillMaxWidth()
+                .widthIn(max = if (screenWidthDp >= 840) EXPANDED_CONTENT_MAX.dp else Dp.Unspecified)
+                .fillMaxSize()
+                .padding(horizontal = pageMarginDp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.space100),
         ) {
             item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("设置", style = MaterialTheme.typography.headlineSmallEmphasized,
-                        modifier = Modifier.weight(1f))
-                    TextButton(onClick = {
-                        collapsedGroups = if (collapsedGroups.size == SETTINGS_GROUPS.size) emptySet()
-                            else SETTINGS_GROUPS.toSet()
-                    }) { Text(if (collapsedGroups.size == SETTINGS_GROUPS.size) "全部展开" else "全部收起") }
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("设置", style = MaterialTheme.typography.headlineSmallEmphasized,
+                            color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { expandedCategory = null }, enabled = expandedCategory != null) {
+                            Text("收起全部")
+                        }
+                    }
+                    Text("共 ${SETTINGS_CATEGORIES.size} 类 · ${SETTINGS_CATEGORIES.sumOf { it.second.size }} 组 · 点开一类查看",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            item(key = "group_个人资料") {
-                GroupLabel("个人资料", collapsedGroups.contains("个人资料")) {
-                    collapsedGroups = if (collapsedGroups.contains("个人资料"))
-                        collapsedGroups - "个人资料" else collapsedGroups + "个人资料"
+            item(key = "cat_界面与个性化") {
+                SettingsCategoryCard("界面与个性化", 3, expandedCategory == "界面与个性化") {
+                    expandedCategory = if (expandedCategory == "界面与个性化") null else "界面与个性化"
                 }
             }
-            if (!collapsedGroups.contains("个人资料")) {
+            if (expandedCategory == "界面与个性化") {
+                item(key = "sub_个人资料") { SettingsGroupHeader("个人资料") }
             item { ProfileBlock(s, onPick = { avatarLauncher.launch("image/*") }, onClear = { vm.setAvatarUri("") }) }
             item { NameField(s.displayName) { vm.setDisplayName(it) } }
-            }
-            item(key = "group_外观") {
-                GroupLabel("外观", collapsedGroups.contains("外观")) {
-                    collapsedGroups = if (collapsedGroups.contains("外观"))
-                        collapsedGroups - "外观" else collapsedGroups + "外观"
-                }
-            }
-            if (!collapsedGroups.contains("外观")) {
+                item(key = "sub_外观") { SettingsGroupHeader("外观") }
             items(ThemeMode.entries.toList(), key = { it.name }) { mode ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(when (mode) { ThemeMode.SYSTEM -> "跟随系统"; ThemeMode.LIGHT -> "浅色"; ThemeMode.DARK -> "深色" },
@@ -277,14 +282,56 @@ fun SettingsSheet(
             item { SettingToggle("纯黑背景（深色模式）", "深色下背景与表面使用纯黑", s.pureBlack) { vm.setPureBlack(it) } }
             item { SettingToggle("Android Monet 动态取色", "开启后主题预设与自定义色不生效", s.dynamicColor) { vm.setDynamic(it) } }
             item { SettingToggle("减弱动态效果", "非必要动画退化为即时状态", s.reduceMotion) { vm.setReduceMotion(it) } }
+                item(key = "sub_全局字体与歌词跳转") { SettingsGroupHeader("全局字体与歌词跳转") }
+            item {
+                SettingToggle("点击歌词跳到对应时间", "点某一行歌词即把进度条跳到该行起始时间；长按仍是复制 / 保存菜单",
+                    s.lyricSeekOnTap) { vm.setLyricSeekOnTap(it) }
             }
-            item(key = "group_播放页与歌词") {
-                GroupLabel("播放页与歌词", collapsedGroups.contains("播放页与歌词")) {
-                    collapsedGroups = if (collapsedGroups.contains("播放页与歌词"))
-                        collapsedGroups - "播放页与歌词" else collapsedGroups + "播放页与歌词"
+            item {
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    Text("全局字体", style = MaterialTheme.typography.titleSmall)
+                    Text(if (s.lyricFontName.isBlank()) "当前：系统默认字体"
+                    else "当前：${s.lyricFontName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Button(onClick = { fontLauncher.launch(FontManager.ACCEPT_MIMES) }) { Text("导入 .ttf / .otf") }
+                        if (s.lyricFontPath.isNotBlank()) {
+                            TextButton(onClick = { vm.clearLyricFont() }) { Text("恢复默认") }
+                        }
+                    }
+                    Text("作用范围", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = s.fontScope != "LYRIC", onClick = { vm.setFontScope("GLOBAL") },
+                            label = { Text("整个应用") })
+                        FilterChip(selected = s.fontScope == "LYRIC", onClick = { vm.setFontScope("LYRIC") },
+                            label = { Text("仅歌词") })
+                    }
+                    Text(if (s.fontScope == "LYRIC")
+                        "只作用于歌词正文与高亮行，界面仍用系统字体；切换即时生效，无需重启。"
+                    else "作用于整套排版字阶（含各页面标题与歌词高亮行）；切换即时生效，无需重启。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("文件存应用私有目录，不上传；损坏文件会被拒绝。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (!collapsedGroups.contains("播放页与歌词")) {
+            item {
+                Text("多格式歌词：导入支持 .lrc / .ttml / .vtt / .qrc / .yrc / .krc / 纯文本，"
+                    + "导出时可选其中任意格式，文件名后缀与格式一致。QRC / KRC 只解析明文或已解密文本，"
+                    + "不提供解密，也不绕过任何保护措施。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            }
+            item(key = "cat_播放与歌词") {
+                SettingsCategoryCard("播放与歌词", 4, expandedCategory == "播放与歌词") {
+                    expandedCategory = if (expandedCategory == "播放与歌词") null else "播放与歌词"
+                }
+            }
+            if (expandedCategory == "播放与歌词") {
+                item(key = "sub_播放页与歌词") { SettingsGroupHeader("播放页与歌词") }
             item {
                 Column(Modifier.padding(vertical = 4.dp)) {
                     Text("封面与歌词显示方式", style = MaterialTheme.typography.titleSmall)
@@ -375,14 +422,7 @@ fun SettingsSheet(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            }
-            item(key = "group_播放页快捷按钮栏") {
-                GroupLabel("播放页快捷按钮栏", collapsedGroups.contains("播放页快捷按钮栏")) {
-                    collapsedGroups = if (collapsedGroups.contains("播放页快捷按钮栏"))
-                        collapsedGroups - "播放页快捷按钮栏" else collapsedGroups + "播放页快捷按钮栏"
-                }
-            }
-            if (!collapsedGroups.contains("播放页快捷按钮栏")) {
+                item(key = "sub_播放页快捷按钮栏") { SettingsGroupHeader("播放页快捷按钮栏") }
             item {
                 SettingToggle("显示快捷按钮栏", "就是播放页底部那一排：下载 / 加入歌单 / 音量 / 输出设备 / 倍速 / 队列 / 更多",
                     s.actionBarVisible) { vm.setActionBarVisible(it) }
@@ -416,103 +456,45 @@ fun SettingsSheet(
                     TextButton(onClick = { vm.resetActionBarItems() }) { Text("恢复默认七个按钮") }
                 }
             }
-            }
-            item(key = "group_全局字体与歌词跳转") {
-                GroupLabel("全局字体与歌词跳转", collapsedGroups.contains("全局字体与歌词跳转")) {
-                    collapsedGroups = if (collapsedGroups.contains("全局字体与歌词跳转"))
-                        collapsedGroups - "全局字体与歌词跳转" else collapsedGroups + "全局字体与歌词跳转"
-                }
-            }
-            if (!collapsedGroups.contains("全局字体与歌词跳转")) {
+                item(key = "sub_B站播放") { SettingsGroupHeader("B站播放") }
+            item { SettingToggle("显示视频画面（音频 + 画面）",
+                "关闭时只取 dash.audio 纯音频；开启时优先用合并流，拿不到就拼 dash 的 video+audio，避免黑屏。切换后重新点歌生效。部分高码率仍需 Cookie。",
+                s.biliVideoMode) { vm.setBiliVideoMode(it) } }
             item {
-                SettingToggle("点击歌词跳到对应时间", "点某一行歌词即把进度条跳到该行起始时间；长按仍是复制 / 保存菜单",
-                    s.lyricSeekOnTap) { vm.setLyricSeekOnTap(it) }
-            }
-            item {
-                Column(Modifier.padding(vertical = 4.dp)) {
-                    Text("全局字体", style = MaterialTheme.typography.titleSmall)
-                    Text(if (s.lyricFontName.isBlank()) "当前：系统默认字体"
-                    else "当前：${s.lyricFontName}",
+                Column(Modifier.fillMaxWidth()) {
+                    Text("视频画面比例", style = MaterialTheme.typography.bodyLarge)
+                    Text("横屏默认 16:9；竖屏（刷视频那种）稿件自动按 9:16 识别，不拉伸。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Button(onClick = { fontLauncher.launch(FontManager.ACCEPT_MIMES) }) { Text("导入 .ttf / .otf") }
-                        if (s.lyricFontPath.isNotBlank()) {
-                            TextButton(onClick = { vm.clearLyricFont() }) { Text("恢复默认") }
-                        }
-                    }
-                    Text("作用范围", style = MaterialTheme.typography.labelLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = s.fontScope != "LYRIC", onClick = { vm.setFontScope("GLOBAL") },
-                            label = { Text("整个应用") })
-                        FilterChip(selected = s.fontScope == "LYRIC", onClick = { vm.setFontScope("LYRIC") },
-                            label = { Text("仅歌词") })
-                    }
-                    Text(if (s.fontScope == "LYRIC")
-                        "只作用于歌词正文与高亮行，界面仍用系统字体；切换即时生效，无需重启。"
-                    else "作用于整套排版字阶（含各页面标题与歌词高亮行）；切换即时生效，无需重启。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("文件存应用私有目录，不上传；损坏文件会被拒绝。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            item {
-                Text("多格式歌词：导入支持 .lrc / .ttml / .vtt / .qrc / .yrc / .krc / 纯文本，"
-                    + "导出时可选其中任意格式，文件名后缀与格式一致。QRC / KRC 只解析明文或已解密文本，"
-                    + "不提供解密，也不绕过任何保护措施。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            }
-            item(key = "group_媒体库文件夹") {
-                GroupLabel("媒体库文件夹", collapsedGroups.contains("媒体库文件夹")) {
-                    collapsedGroups = if (collapsedGroups.contains("媒体库文件夹"))
-                        collapsedGroups - "媒体库文件夹" else collapsedGroups + "媒体库文件夹"
-                }
-            }
-            if (!collapsedGroups.contains("媒体库文件夹")) {
-            item {
-                Text("默认扫描全部本地音频。添加文件夹后，只把这些目录作为媒体库，"
-                    + "通过系统文件选择器授权，无需存储权限。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            item {
-                Button(onClick = { folderLauncher.launch(null) }) { Text("添加文件夹", maxLines = 1) }
-            }
-            if (s.libraryFolders.isEmpty()) {
-                item { Text("未指定文件夹 · 当前扫描全部本地音频",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            } else {
-                items(s.libraryFolders, key = { it }) { folder ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(runCatching { Uri.parse(folder).lastPathSegment.orEmpty() }
-                                .getOrDefault(folder).ifBlank { "已选目录" },
-                                style = MaterialTheme.typography.bodyMedium, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
-                            Text(folder, style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        IconButton(onClick = { vm.removeLibraryFolder(folder) }) {
-                            Icon(Icons.Filled.Close, contentDescription = "移除文件夹")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        VideoAspect.values().forEach { v ->
+                            FilterChip(
+                                selected = s.videoAspect == v,
+                                onClick = { vm.setVideoAspect(v) },
+                                label = { Text(v.label) },
+                            )
                         }
                     }
                 }
             }
+            item { Text("搜索框直接输入 BV 号也能展开该视频的全部分 P。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                item(key = "sub_系统媒体卡片 / 流体云") { SettingsGroupHeader("系统媒体卡片 / 流体云") }
+            item {
+                val vendor = remember { OemLiveCapsule.detect() }
+                SettingToggle("流体云 / 灵动岛 兼容模式",
+                    "补全标准媒体会话与通知元数据（进度、计时、封面、常驻），供各厂商系统侧胶囊读取。当前设备：${vendor.label}。${vendor.hint}",
+                    s.liveCapsule) { vm.setLiveCapsule(it) }
             }
-            item(key = "group_账号登录（扫码）") {
-                GroupLabel("账号登录（扫码）", collapsedGroups.contains("账号登录（扫码）")) {
-                    collapsedGroups = if (collapsedGroups.contains("账号登录（扫码）"))
-                        collapsedGroups - "账号登录（扫码）" else collapsedGroups + "账号登录（扫码）"
+            }
+            item(key = "cat_音源与账号") {
+                SettingsCategoryCard("音源与账号", 8, expandedCategory == "音源与账号") {
+                    expandedCategory = if (expandedCategory == "音源与账号") null else "音源与账号"
                 }
             }
-            if (!collapsedGroups.contains("账号登录（扫码）")) {
+            if (expandedCategory == "音源与账号") {
+                item(key = "sub_账号登录（扫码）") { SettingsGroupHeader("账号登录（扫码）") }
             item {
                 Text("扫码登录后 Cookie 只保存在本机，用于按你自己的账号权限取流。"
                     + "登录逻辑移植自 NeriPlayer（GPL-3.0），不上传任何凭据。",
@@ -533,14 +515,7 @@ fun SettingsSheet(
                 }, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            }
-            item(key = "group_YouTube Music 登录") {
-                GroupLabel("YouTube Music 登录", collapsedGroups.contains("YouTube Music 登录")) {
-                    collapsedGroups = if (collapsedGroups.contains("YouTube Music 登录"))
-                        collapsedGroups - "YouTube Music 登录" else collapsedGroups + "YouTube Music 登录"
-                }
-            }
-            if (!collapsedGroups.contains("YouTube Music 登录")) {
+                item(key = "sub_YouTube Music 登录") { SettingsGroupHeader("YouTube Music 登录") }
             item {
                 Text("网页登录后读取该域 Cookie 存本机；也可手动粘贴 Cookie（支持 cookie: 开头的请求头）。"
                     + "Cookie 只用于你自己的账号会话请求，不上传、不写日志。"
@@ -602,14 +577,7 @@ fun SettingsSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            }
-            item(key = "group_自建音乐服务器（Subsonic / Navidrome）") {
-                GroupLabel("自建音乐服务器（Subsonic / Navidrome）", collapsedGroups.contains("自建音乐服务器（Subsonic / Navidrome）")) {
-                    collapsedGroups = if (collapsedGroups.contains("自建音乐服务器（Subsonic / Navidrome）"))
-                        collapsedGroups - "自建音乐服务器（Subsonic / Navidrome）" else collapsedGroups + "自建音乐服务器（Subsonic / Navidrome）"
-                }
-            }
-            if (!collapsedGroups.contains("自建音乐服务器（Subsonic / Navidrome）")) {
+                item(key = "sub_自建音乐服务器（Subsonic / Navidrome）") { SettingsGroupHeader("自建音乐服务器（Subsonic / Navidrome）") }
             item {
                 Text("填自己的服务器地址和账号；检索走 search3、取流走 stream，凭据只发给该地址。"
                     + "NeriPlayer 用的是自研服务器协议，未逐文件移植，这里按公开 Subsonic 协议实现同类能力。",
@@ -617,14 +585,7 @@ fun SettingsSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             item { ServerConfigBlock(s, vm) }
-            }
-            item(key = "group_音源配置") {
-                GroupLabel("音源配置", collapsedGroups.contains("音源配置")) {
-                    collapsedGroups = if (collapsedGroups.contains("音源配置"))
-                        collapsedGroups - "音源配置" else collapsedGroups + "音源配置"
-                }
-            }
-            if (!collapsedGroups.contains("音源配置")) {
+                item(key = "sub_音源配置") { SettingsGroupHeader("音源配置") }
             item { Field("网易云 Cookie（可选）", s.neteaseCookie, "仅保存在本机") { vm.setNeteaseCookie(it) } }
             item { Field("哔哩哔哩 SESSDATA（可选）", s.biliCookie, "提高音频码率") { vm.setBiliCookie(it) } }
             item { Field("备用音源接口地址", s.backupBase, "第三方 HTTP 接口") { vm.setBackupBase(it) } }
@@ -638,14 +599,7 @@ fun SettingsSheet(
                     }
                 }
             }
-            }
-            item(key = "group_自定义音源与本地文件") {
-                GroupLabel("自定义音源与本地文件", collapsedGroups.contains("自定义音源与本地文件")) {
-                    collapsedGroups = if (collapsedGroups.contains("自定义音源与本地文件"))
-                        collapsedGroups - "自定义音源与本地文件" else collapsedGroups + "自定义音源与本地文件"
-                }
-            }
-            if (!collapsedGroups.contains("自定义音源与本地文件")) {
+                item(key = "sub_自定义音源与本地文件") { SettingsGroupHeader("自定义音源与本地文件") }
             if (vm.sourceImport != SourceImportState.IDLE) {
                 item { SourceImportProgress(vm.sourceImport) { vm.dismissSourceImport() } }
             }
@@ -717,14 +671,7 @@ fun SettingsSheet(
                     }
                 }
             }
-            }
-            item(key = "group_星光音源 · MusicFree 插件") {
-                GroupLabel("星光音源 · MusicFree 插件", collapsedGroups.contains("星光音源 · MusicFree 插件")) {
-                    collapsedGroups = if (collapsedGroups.contains("星光音源 · MusicFree 插件"))
-                        collapsedGroups - "星光音源 · MusicFree 插件" else collapsedGroups + "星光音源 · MusicFree 插件"
-                }
-            }
-            if (!collapsedGroups.contains("星光音源 · MusicFree 插件")) {
+                item(key = "sub_星光音源 · MusicFree 插件") { SettingsGroupHeader("星光音源 · MusicFree 插件") }
             item {
                 Text("导入公开订阅索引后，插件会同时提供搜索与播放直链；首页「为你推荐」"
                     + "不用手动搜索，进 App 就自动出一批可播曲目。"
@@ -750,14 +697,7 @@ fun SettingsSheet(
                     TextButton(onClick = { vm.openMfAgreement() }) { Text("查看权属声明", maxLines = 1) }
                 }
             }
-            }
-            item(key = "group_插件用户变量") {
-                GroupLabel("插件用户变量", collapsedGroups.contains("插件用户变量")) {
-                    collapsedGroups = if (collapsedGroups.contains("插件用户变量"))
-                        collapsedGroups - "插件用户变量" else collapsedGroups + "插件用户变量"
-                }
-            }
-            if (!collapsedGroups.contains("插件用户变量")) {
+                item(key = "sub_插件用户变量") { SettingsGroupHeader("插件用户变量") }
             item {
                 Text("WebDAV / Navidrome 这类插件要读服务器地址。每行一条 key=value，"
                     + "保存后重新搜索生效；只存本机，不会写进日志。",
@@ -776,88 +716,7 @@ fun SettingsSheet(
                     Button(onClick = { vm.saveMfUserVars(varsText) }) { Text("保存用户变量") }
                 }
             }
-            }
-            item(key = "group_连接测试与调试日志") {
-                GroupLabel("连接测试与调试日志", collapsedGroups.contains("连接测试与调试日志")) {
-                    collapsedGroups = if (collapsedGroups.contains("连接测试与调试日志"))
-                        collapsedGroups - "连接测试与调试日志" else collapsedGroups + "连接测试与调试日志"
-                }
-            }
-            if (!collapsedGroups.contains("连接测试与调试日志")) {
-            item {
-                Text("搜不到歌时先跑一次连接测试，会逐段检查索引、脚本下载、运行时装载与 search 结果；"
-                    + "完整过程可导出 .log 文件发回定位。日志不含账号、Cookie 与完整直链。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { vm.testMfConnections() }) { Text("连接测试", maxLines = 1) }
-                    TextButton(onClick = {
-                        logExportLauncher.launch(AppLog.exportName())
-                    }) { Text("导出 .log", maxLines = 1) }
-                    TextButton(onClick = { vm.clearDebugLog() }) { Text("清空", maxLines = 1) }
-                }
-            }
-            if (vm.mfTest != MfTestState.IDLE || vm.mfTest.lines.isNotEmpty()) {
-                item { MfTestCard(vm.mfTest) { vm.dismissMfTest() } }
-            }
-            item {
-                TextButton(onClick = { showPasteIndex = !showPasteIndex }) {
-                    Text(if (showPasteIndex) "收起手动粘贴" else "站点打不开？手动粘贴索引内容", maxLines = 1)
-                }
-            }
-            if (showPasteIndex) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(
-                            value = pasteIndex, onValueChange = { pasteIndex = it },
-                            label = { Text("plugins.json 内容") },
-                            minLines = 3, maxLines = 8,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Button(onClick = { vm.importMfIndexText(pasteIndex) }) { Text("解析并导入插件") }
-                        Text("索引里的脚本地址仍由本机直接下载；若站点有防盗链，可先只装能下载的插件。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-            item {
-                Text("已安装 ${vm.mfPlugins.size} 个插件 · 搜索页可切到「插件」音源",
-                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            }
-            if (vm.mfPlugins.isEmpty()) {
-                item {
-                    Text("还没有插件。点「导入订阅」或在首次弹窗里同意权属声明即可自动安装。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            } else {
-                items(vm.mfPlugins, key = { it.id }) { p ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("${p.name} ${p.version}".trim(),
-                                style = MaterialTheme.typography.bodyLarge, maxLines = 1)
-                            Text("动作：${p.methods.joinToString("、").ifBlank { "无" }}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                        }
-                        Switch(checked = p.enabled,
-                            onCheckedChange = { vm.toggleMfPlugin(p.id, it) })
-                        TextButton(onClick = { vm.removeMfPlugin(p.id) }) { Text("移除") }
-                    }
-                }
-            }
-            }
-            item(key = "group_洛雪 / LX 脚本音源") {
-                GroupLabel("洛雪 / LX 脚本音源", collapsedGroups.contains("洛雪 / LX 脚本音源")) {
-                    collapsedGroups = if (collapsedGroups.contains("洛雪 / LX 脚本音源"))
-                        collapsedGroups - "洛雪 / LX 脚本音源" else collapsedGroups + "洛雪 / LX 脚本音源"
-                }
-            }
-            if (!collapsedGroups.contains("洛雪 / LX 脚本音源")) {
+                item(key = "sub_洛雪 / LX 脚本音源") { SettingsGroupHeader("洛雪 / LX 脚本音源") }
             item {
                 Text("导入 .js 音源脚本时，会在隔离的 WebView 运行时里按官方自定义源协议执行："
                     + "脚本只获得「按它指定的 URL 发 HTTP 请求」和本地计算能力，不接触文件、账号或应用内部对象。"
@@ -928,13 +787,46 @@ fun SettingsSheet(
             item { Text("在线内容遵循对应平台规则；应用不提供密钥、规避付费 / DRM / 地区限制的方案。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
-            item(key = "group_歌曲列表与推荐池") {
-                GroupLabel("歌曲列表与推荐池", collapsedGroups.contains("歌曲列表与推荐池")) {
-                    collapsedGroups = if (collapsedGroups.contains("歌曲列表与推荐池"))
-                        collapsedGroups - "歌曲列表与推荐池" else collapsedGroups + "歌曲列表与推荐池"
+            item(key = "cat_曲库与列表") {
+                SettingsCategoryCard("曲库与列表", 3, expandedCategory == "曲库与列表") {
+                    expandedCategory = if (expandedCategory == "曲库与列表") null else "曲库与列表"
                 }
             }
-            if (!collapsedGroups.contains("歌曲列表与推荐池")) {
+            if (expandedCategory == "曲库与列表") {
+                item(key = "sub_媒体库文件夹") { SettingsGroupHeader("媒体库文件夹") }
+            item {
+                Text("默认扫描全部本地音频。添加文件夹后，只把这些目录作为媒体库，"
+                    + "通过系统文件选择器授权，无需存储权限。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            item {
+                Button(onClick = { folderLauncher.launch(null) }) { Text("添加文件夹", maxLines = 1) }
+            }
+            if (s.libraryFolders.isEmpty()) {
+                item { Text("未指定文件夹 · 当前扫描全部本地音频",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            } else {
+                items(s.libraryFolders, key = { it }) { folder ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(runCatching { Uri.parse(folder).lastPathSegment.orEmpty() }
+                                .getOrDefault(folder).ifBlank { "已选目录" },
+                                style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            Text(folder, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = { vm.removeLibraryFolder(folder) }) {
+                            Icon(Icons.Filled.Close, contentDescription = "移除文件夹")
+                        }
+                    }
+                }
+            }
+                item(key = "sub_歌曲列表与推荐池") { SettingsGroupHeader("歌曲列表与推荐池") }
             item {
                 Text("首页「为你推荐」与搜索列表的条数、来源都可以自己定；导入的 BV / 收藏夹曲目会存成本机列表，直接当首页推荐用。",
                     style = MaterialTheme.typography.bodySmall,
@@ -1002,14 +894,7 @@ fun SettingsSheet(
                     }
                 }
             }
-            }
-            item(key = "group_B站 BV 号 / 收藏夹导入") {
-                GroupLabel("B站 BV 号 / 收藏夹导入", collapsedGroups.contains("B站 BV 号 / 收藏夹导入")) {
-                    collapsedGroups = if (collapsedGroups.contains("B站 BV 号 / 收藏夹导入"))
-                        collapsedGroups - "B站 BV 号 / 收藏夹导入" else collapsedGroups + "B站 BV 号 / 收藏夹导入"
-                }
-            }
-            if (!collapsedGroups.contains("B站 BV 号 / 收藏夹导入")) {
+                item(key = "sub_B站 BV 号 / 收藏夹导入") { SettingsGroupHeader("B站 BV 号 / 收藏夹导入") }
             item {
                 Text("粘贴 BV 号、视频链接、收藏夹链接（带 fid= 或 media_id=）或纯数字收藏夹 ID；"
                     + "多 P 视频会展开成逐 P 列表，勾选后加入推荐池或直接进播放队列。",
@@ -1050,58 +935,87 @@ fun SettingsSheet(
                 }
             }
             }
-            item(key = "group_系统媒体卡片 / 流体云") {
-                GroupLabel("系统媒体卡片 / 流体云", collapsedGroups.contains("系统媒体卡片 / 流体云")) {
-                    collapsedGroups = if (collapsedGroups.contains("系统媒体卡片 / 流体云"))
-                        collapsedGroups - "系统媒体卡片 / 流体云" else collapsedGroups + "系统媒体卡片 / 流体云"
+            item(key = "cat_诊断与调试") {
+                SettingsCategoryCard("诊断与调试", 1, expandedCategory == "诊断与调试") {
+                    expandedCategory = if (expandedCategory == "诊断与调试") null else "诊断与调试"
                 }
             }
-            if (!collapsedGroups.contains("系统媒体卡片 / 流体云")) {
+            if (expandedCategory == "诊断与调试") {
+                item(key = "sub_连接测试与调试日志") { SettingsGroupHeader("连接测试与调试日志") }
             item {
-                val vendor = remember { OemLiveCapsule.detect() }
-                SettingToggle("流体云 / 灵动岛 兼容模式",
-                    "补全标准媒体会话与通知元数据（进度、计时、封面、常驻），供各厂商系统侧胶囊读取。当前设备：${vendor.label}。${vendor.hint}",
-                    s.liveCapsule) { vm.setLiveCapsule(it) }
+                Text("搜不到歌时先跑一次连接测试，会逐段检查索引、脚本下载、运行时装载与 search 结果；"
+                    + "完整过程可导出 .log 文件发回定位。日志不含账号、Cookie 与完整直链。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            }
-            item(key = "group_B站播放") {
-                GroupLabel("B站播放", collapsedGroups.contains("B站播放")) {
-                    collapsedGroups = if (collapsedGroups.contains("B站播放"))
-                        collapsedGroups - "B站播放" else collapsedGroups + "B站播放"
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { vm.testMfConnections() }) { Text("连接测试", maxLines = 1) }
+                    TextButton(onClick = {
+                        logExportLauncher.launch(AppLog.exportName())
+                    }) { Text("导出 .log", maxLines = 1) }
+                    TextButton(onClick = { vm.clearDebugLog() }) { Text("清空", maxLines = 1) }
                 }
             }
-            if (!collapsedGroups.contains("B站播放")) {
-            item { SettingToggle("显示视频画面（音频 + 画面）",
-                "关闭时只取 dash.audio 纯音频；开启时优先用合并流，拿不到就拼 dash 的 video+audio，避免黑屏。切换后重新点歌生效。部分高码率仍需 Cookie。",
-                s.biliVideoMode) { vm.setBiliVideoMode(it) } }
+            if (vm.mfTest != MfTestState.IDLE || vm.mfTest.lines.isNotEmpty()) {
+                item { MfTestCard(vm.mfTest) { vm.dismissMfTest() } }
+            }
             item {
-                Column(Modifier.fillMaxWidth()) {
-                    Text("视频画面比例", style = MaterialTheme.typography.bodyLarge)
-                    Text("横屏默认 16:9；竖屏（刷视频那种）稿件自动按 9:16 识别，不拉伸。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        VideoAspect.values().forEach { v ->
-                            FilterChip(
-                                selected = s.videoAspect == v,
-                                onClick = { vm.setVideoAspect(v) },
-                                label = { Text(v.label) },
-                            )
-                        }
+                TextButton(onClick = { showPasteIndex = !showPasteIndex }) {
+                    Text(if (showPasteIndex) "收起手动粘贴" else "站点打不开？手动粘贴索引内容", maxLines = 1)
+                }
+            }
+            if (showPasteIndex) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = pasteIndex, onValueChange = { pasteIndex = it },
+                            label = { Text("plugins.json 内容") },
+                            minLines = 3, maxLines = 8,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Button(onClick = { vm.importMfIndexText(pasteIndex) }) { Text("解析并导入插件") }
+                        Text("索引里的脚本地址仍由本机直接下载；若站点有防盗链，可先只装能下载的插件。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
-            item { Text("搜索框直接输入 BV 号也能展开该视频的全部分 P。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item {
+                Text("已安装 ${vm.mfPlugins.size} 个插件 · 搜索页可切到「插件」音源",
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             }
-            item(key = "group_关于") {
-                GroupLabel("关于", collapsedGroups.contains("关于")) {
-                    collapsedGroups = if (collapsedGroups.contains("关于"))
-                        collapsedGroups - "关于" else collapsedGroups + "关于"
+            if (vm.mfPlugins.isEmpty()) {
+                item {
+                    Text("还没有插件。点「导入订阅」或在首次弹窗里同意权属声明即可自动安装。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                items(vm.mfPlugins, key = { it.id }) { p ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${p.name} ${p.version}".trim(),
+                                style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                            Text("动作：${p.methods.joinToString("、").ifBlank { "无" }}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
+                        Switch(checked = p.enabled,
+                            onCheckedChange = { vm.toggleMfPlugin(p.id, it) })
+                        TextButton(onClick = { vm.removeMfPlugin(p.id) }) { Text("移除") }
+                    }
                 }
             }
-            if (!collapsedGroups.contains("关于")) {
+            }
+            item(key = "cat_关于与反馈") {
+                SettingsCategoryCard("关于与反馈", 1, expandedCategory == "关于与反馈") {
+                    expandedCategory = if (expandedCategory == "关于与反馈") null else "关于与反馈"
+                }
+            }
+            if (expandedCategory == "关于与反馈") {
+                item(key = "sub_关于") { SettingsGroupHeader("关于") }
             item {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .clickable(role = Role.Button, onClick = { onDismiss(); vm.openWelcomeNotice() }),
@@ -1312,27 +1226,53 @@ private fun MfTestCard(state: MfTestState, onDismiss: () -> Unit) {
     }
 }
 
-/** 分组吸顶标题：容器分组用成对语义色 surfaceContainerHigh（M3E container grouping）。
- *  设计决策（非 M3 规范值）：16dp 圆角、12dp 组前间距、16dp 水平内边距、48dp 最小触控高度。 */
-@Composable private fun GroupLabel(text: String, collapsed: Boolean, onToggle: () -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-    ) {
+/** 一级大类卡片：M3E「用容器收纳」。收起 surfaceContainerLow，展开抬到 surfaceContainer；
+ *  圆角取官方 shapes.medium（卡片 12dp），色值全部走角色，不写死 hex。
+ *  设置页属工具型高密度界面，颜色过渡按 Standard 口径用 motionEffects()，无空间过冲。 */
+@Composable private fun SettingsCategoryCard(text: String, groupCount: Int, expanded: Boolean, onToggle: () -> Unit) {
+    val container by animateColorAsState(
+        if (expanded) MaterialTheme.colorScheme.surfaceContainer
+            else MaterialTheme.colorScheme.surfaceContainerLow,
+        motionEffects(), label = "categoryContainer",
+    )
+    Surface(color = container, shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth()) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            Modifier.fillMaxWidth().heightIn(min = 56.dp)
                 .clickable(role = Role.Button, onClick = onToggle)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = Spacing.space200, vertical = Spacing.space150),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text, style = MaterialTheme.typography.titleMediumEmphasized,
-                color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text(text, style = MaterialTheme.typography.titleMediumEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface)
+                Text("$groupCount 组设置", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Icon(
-                if (collapsed) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
-                contentDescription = if (collapsed) "展开分组" else "收起分组",
+                if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                contentDescription = if (expanded) "收起「$text」" else "展开「$text」",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+/** 二级组标签：surfaceContainerHigh 胶囊（shapes.small = chip 8dp）+ 变体色 labelLarge，
+ *  只作归类标注，不与一级卡片抢层级；细线用 outlineVariant，不加装饰形。 */
+@Composable private fun SettingsGroupHeader(text: String) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 40.dp)
+                .padding(horizontal = Spacing.space200, vertical = Spacing.space50),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text, style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(Spacing.space150))
+            Box(Modifier.weight(1f).height(1.dp)
+                .background(MaterialTheme.colorScheme.outlineVariant))
         }
     }
 }
@@ -1341,7 +1281,7 @@ private fun MfTestCard(state: MfTestState, onDismiss: () -> Unit) {
 @Composable private fun SubLabel(text: String) {
     Text(text, style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 8.dp))
+        modifier = Modifier.padding(top = Spacing.space100))
 }
 @Composable private fun SettingToggle(title: String, summary: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -132,13 +132,12 @@ fun NovaBeatTheme(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    // 字体作用范围：GLOBAL 套到整套排版（30 个角色）；LYRIC 只在播放页歌词局部生效。
-    // 路径或范围变化即重建，导入后无需重启。
+    // 字族优先序：自定义字体（GLOBAL 范围）> 随包内置 HarmonyOS Sans SC > 系统默认。
+    // 30 个排版角色（15 baseline + 15 emphasized）只换 fontFamily，字号/字重/行高/字距不动 M3E 字阶。
     val typography = remember(fontPath, fontScope) {
-        if (fontScope == "LYRIC") AppTypography else {
-            val family = FontManager.typeface(fontPath)?.let { runCatching { FontFamily(it) }.getOrNull() }
-            typographyWith(family)
-        }
+        val custom = FontManager.typeface(fontPath)?.let { runCatching { FontFamily(it) }.getOrNull() }
+        val base = FontManager.defaultFontFamily(context)
+        typographyWith(if (fontScope == "LYRIC") base else custom ?: base)
     }
     val darkTheme = when (themeMode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
