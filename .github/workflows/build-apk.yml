@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write  # 临时：产物回传后恢复 read
 
 jobs:
   build:
@@ -80,3 +80,23 @@ jobs:
 
 
 
+
+      - name: Return build log
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p ci-out
+          cp build-output.log ci-out/build-output.log
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@users.noreply.github.com"
+          git checkout -q -B ci/log
+          git add -f ci-out/
+          git commit -q -m "ci: 回传编译日志"
+          git push -f origin HEAD:refs/heads/ci/log
+
+      - name: Return build artifact
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash .github/scripts/return-apk.sh
