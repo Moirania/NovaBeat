@@ -198,7 +198,7 @@ private fun RadialThemeSurface(
     baseScheme: ColorScheme,
     revealScheme: ColorScheme,
     center: Offset?,
-    revealProgress: Animatable<Float, *>,
+    revealProgress: State<Float>,
     typography: Typography,
     shapes: Shapes,
     level: MotionLevel,
