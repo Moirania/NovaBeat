@@ -18,6 +18,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,14 +26,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontFamily
 import com.novabeat.music.core.model.ThemeMode
 import com.novabeat.music.core.model.ThemePreset
@@ -173,9 +178,20 @@ private fun ThemeLayer(
 }
 
 /**
+ * 圆形遮罩：半径 = 触点到最远视口角的距离 × 单一进度。
+ * Shape 实例固定、进度在 createOutline 里以 snapshot state 读取，因此每帧只重绘不重组。
+ */
+private class RevealCircleShape(
+    private val center: Offset,
+    private val fraction: State<Float>,
+) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        Outline.Generic(Path().apply { addOval(Rect(center, farthestCornerRadius(center, size) * fraction.value)) })
+}
+
+/**
  * 圆形揭示容器：下层旧主题、上层新主题，两层同尺寸同位置，不缩放页面内容；
- * 只对上层做圆形遮罩裁切。半径 = 触点到最远视口角的距离 × 单一进度。
- * 颜色与透明度不参与过冲；进度由官方 fastSpatialSpec 驱动（空间属性允许轻微过冲）。
+ * 只对上层做圆形遮罩裁切。颜色与透明度不参与过冲；进度由官方 fastSpatialSpec 驱动。
  */
 @Composable
 private fun RadialThemeSurface(
@@ -191,14 +207,7 @@ private fun RadialThemeSurface(
     Box(Modifier.fillMaxSize()) {
         ThemeLayer(baseScheme, typography, shapes, level, preview = false, content = content)
         if (center != null && revealProgress.value < 1f) {
-            Box(
-                Modifier.matchParentSize().drawWithContent {
-                    val r = farthestCornerRadius(center, size) * revealProgress.value
-                    clipPath(Path().apply { addOval(Rect(center, r)) }) {
-                        this@drawWithContent.drawContent()
-                    }
-                },
-            ) {
+            Box(Modifier.fillMaxSize().clip(RevealCircleShape(center, revealProgress))) {
                 ThemeLayer(revealScheme, typography, shapes, level, preview = true, content = content)
             }
         }
