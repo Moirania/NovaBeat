@@ -91,6 +91,7 @@ import com.novabeat.music.ui.screens.SettingsSheet
 import com.novabeat.music.ui.screens.SponsorScreen
 import com.novabeat.music.ui.theme.LocalMotionLevel
 import com.novabeat.music.ui.theme.MotionLevel
+import com.novabeat.music.ui.theme.LocalThemeRevealPreview
 import com.novabeat.music.ui.theme.NovaBeatTheme
 
 private fun audioPermission() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
@@ -98,6 +99,8 @@ private fun audioPermission() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES
 
 @Composable
 fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
+    // 圆形揭示的上层是预览层：一次性副作用只由下层执行，避免 220ms 内重复触发。
+    val preview = LocalThemeRevealPreview.current
     val context = LocalContext.current
     val settings by vm.settings.collectAsState()
     var showSettings by remember { mutableStateOf(false) }
@@ -107,7 +110,7 @@ fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
 
     // 返回层级：先关闭子页面，主页才走「两次退出 + 确认框」。
     // 这样系统手势从播放页/搜索页返回不会再一下跳到桌面。
-    BackHandler(enabled = true) {
+    BackHandler(enabled = !preview) {
         when {
             vm.showWelcomeNotice -> vm.dismissWelcomeNotice()
             vm.showSponsor -> vm.closeSponsor()
@@ -145,6 +148,7 @@ fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
         if (!ok) vm.notify("未授予存储权限，Android 9 下载的歌曲会保存到应用私有目录")
     }
     LaunchedEffect(Unit) {
+        if (preview) return@LaunchedEffect
         if (ContextCompat.checkSelfPermission(context, audioPermission()) == PackageManager.PERMISSION_GRANTED) {
             vm.scanLocal()
         } else {
@@ -159,7 +163,10 @@ fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
             storageLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
     }
-    LaunchedEffect(vm.snack) { vm.snack?.let { snackHost.showSnackbar(it); vm.clearSnack() } }
+    LaunchedEffect(vm.snack) {
+        if (preview) return@LaunchedEffect
+        vm.snack?.let { snackHost.showSnackbar(it); vm.clearSnack() }
+    }
 
     NovaBeatTheme(
         themeMode = settings.themeMode,
@@ -217,7 +224,7 @@ fun NovaBeatApp(vm: NovaBeatViewModel = viewModel()) {
             if (vm.showExitConfirm) {
                 AlertDialog(
                     onDismissRequest = { vm.closeExitConfirm() },
-                    title = { Text("退出 NovaBeat？") },
+                    title = { Text("退出 NekoTune？") },
                     text = { Text("再按一次返回，或点「退出」关闭应用。后台播放会一并停止。") },
                     confirmButton = {
                         Button(onClick = { vm.closeExitConfirm(); activity?.finish() }) { Text("退出") }
@@ -344,7 +351,7 @@ private fun WelcomeNoticeDialog(vm: NovaBeatViewModel) {
     // 设计决策（非 M3 规范值）：12 / 8 / 4dp 段落间距、200dp 二维码、16dp 圆角、文本区可垂直滚动。
     AlertDialog(
         onDismissRequest = { vm.dismissWelcomeNotice() },
-        title = { Text("欢迎使用 NovaBeat") },
+        title = { Text("欢迎使用 NekoTune") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("本软件为免费开源软件，请勿倒卖、商用或以任何形式用于牟利。",
@@ -355,7 +362,7 @@ private fun WelcomeNoticeDialog(vm: NovaBeatViewModel) {
                 // 内置群二维码截图（裁剪后 480×480 WebP，约 49KB）。点「复制群号」仍可手动搜群号。
                 Image(
                     painter = painterResource(R.drawable.qq_group_qr),
-                    contentDescription = "NovaBeat 反馈交流群二维码，群号 ${NovaBeatViewModel.FEEDBACK_QQ}",
+                    contentDescription = "NekoTune 反馈交流群二维码，群号 ${NovaBeatViewModel.FEEDBACK_QQ}",
                     modifier = Modifier.size(200.dp).align(Alignment.CenterHorizontally)
                         .clip(RoundedCornerShape(16.dp)),
                 )

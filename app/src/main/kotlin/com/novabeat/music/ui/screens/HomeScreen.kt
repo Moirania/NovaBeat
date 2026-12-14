@@ -88,7 +88,7 @@ fun HomeScreen(vm: NovaBeatViewModel, onSettings: () -> Unit) {
                     }
                 }
                 Spacer(Modifier.width(10.dp))
-                Text(settings.displayName.ifBlank { "NovaBeat" },
+                Text(settings.displayName.ifBlank { "NekoTune" },
                     style = MaterialTheme.typography.titleLargeEmphasized,
                     color = MaterialTheme.colorScheme.primary, maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

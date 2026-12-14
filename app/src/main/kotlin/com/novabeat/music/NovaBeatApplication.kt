@@ -8,7 +8,7 @@ class NovaBeatApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         AppLog.init(this)
-        AppLog.i("App", "NovaBeat ${runCatching {
+        AppLog.i("App", "NekoTune ${runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
         }.getOrDefault("未知版本")} 启动")
         AppGraph.get(this)

@@ -22,12 +22,17 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
+import com.novabeat.music.ui.theme.LocalThemeReveal
 import com.novabeat.music.ui.theme.motionEffects
 import com.novabeat.music.ui.theme.motionSpatial
 import androidx.compose.foundation.layout.Arrangement
@@ -255,6 +260,7 @@ fun SettingsSheet(
             item { NameField(s.displayName) { vm.setDisplayName(it) } }
                 item(key = "sub_外观") { SettingsGroupHeader("外观", Modifier.animateItem()) }
             items(ThemeMode.entries.toList(), key = { it.name }) { mode ->
+                val reveal = LocalThemeReveal.current
                 val selected = s.themeMode == mode
                 // 选中态容器与文字色走 effects spec：无过冲，减弱动效时 snap()。
                 val rowBg by animateColorAsState(
@@ -269,13 +275,13 @@ fun SettingsSheet(
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .clip(MaterialTheme.shapes.small).background(rowBg)
-                        .clickable(role = Role.RadioButton) { vm.setTheme(mode) }
+                        .revealTap(reveal) { vm.setTheme(mode) }
                         .padding(horizontal = Spacing.space100),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(when (mode) { ThemeMode.SYSTEM -> "跟随系统"; ThemeMode.LIGHT -> "浅色"; ThemeMode.DARK -> "深色" },
                         color = rowFg, modifier = Modifier.weight(1f))
-                    RadioButton(selected = selected, onClick = { vm.setTheme(mode) })
+                    RadioButton(selected = selected, onClick = null)
                 }
             }
             item { SubLabel("主题配色") }
@@ -283,9 +289,10 @@ fun SettingsSheet(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(ThemePreset.entries.toList(), key = { it.name }) { preset ->
                         val selected = s.customSeed.isBlank() && s.themePreset == preset
+                        val reveal = LocalThemeReveal.current
                         Column(horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier.width(64.dp)
-                                .clickable(role = Role.Button) {
+                                .revealTap(reveal) {
                                     vm.setCustomSeed(""); vm.setThemePreset(preset)
                                 }) {
                             val ring by animateColorAsState(
@@ -1075,7 +1082,7 @@ fun SettingsSheet(
                 val ver = remember { runCatching {
                     context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
                 }.getOrDefault("") }
-                Text("NovaBeat $ver · Material 3 Expressive",
+                Text("NekoTune $ver · Material 3 Expressive",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             item {
@@ -1177,7 +1184,7 @@ private fun CustomSeedBlock(s: UserSettings, onApply: (String) -> Unit) {
     var hex by remember(s.customSeed) { mutableStateOf(s.customSeed) }
     Column(Modifier.padding(vertical = 4.dp)) {
         Text("自定义主题色", style = MaterialTheme.typography.titleSmall)
-        Text("输入 6 位或 8 位 HEX，例如 #6750A4；切换时对语义色做 420ms 插值。",
+        Text("输入 6 位或 8 位 HEX，例如 #6750A4；点击应用后做圆形主题揭示。",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(32.dp).clip(CircleShape).background(seedColor(hex)))
@@ -1327,6 +1334,20 @@ private fun MfTestCard(state: MfTestState, onDismiss: () -> Unit) {
 }
 
 /** 组内的次级小标题：与分组标题拉开层级，不再用 primary 色到处标。 */
+/**
+ * 把「真实触点」换算成根布局坐标后交给主题层，再执行原本的切换动作。
+ * 顺序固定：先写触点、再改配置，圆形揭示才能拿到正确的圆心。
+ */
+@Composable
+private fun Modifier.revealTap(trigger: (Offset) -> Unit, action: () -> Unit): Modifier {
+    val origin = remember { mutableStateOf(Offset.Zero) }
+    return this
+        .onGloballyPositioned { origin.value = it.positionInRoot() }
+        .pointerInput(trigger, action) {
+            detectTapGestures(onTap = { local -> trigger(origin.value + local); action() })
+        }
+}
+
 @Composable private fun SubLabel(text: String) {
     Text(text, style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1359,10 +1380,10 @@ private fun NameField(current: String, onSave: (String) -> Unit) {
     Column(Modifier.padding(vertical = 4.dp)) {
         Text("显示名称", style = MaterialTheme.typography.titleSmall)
         OutlinedTextField(value = text, onValueChange = { text = it },
-            placeholder = { Text("留空则显示 NovaBeat", style = MaterialTheme.typography.bodySmall) },
+            placeholder = { Text("留空则显示 NekoTune", style = MaterialTheme.typography.bodySmall) },
             singleLine = true, modifier = Modifier.fillMaxWidth())
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("主页预览：${text.ifBlank { "NovaBeat" }}", style = MaterialTheme.typography.bodySmall,
+            Text("主页预览：${text.ifBlank { "NekoTune" }}", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Button(onClick = { onSave(text.trim()) }) { Text("保存", maxLines = 1) }

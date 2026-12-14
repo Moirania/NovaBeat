@@ -284,7 +284,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun copyFeedbackQq() {
         val cm = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("NovaBeat 反馈交流群", FEEDBACK_QQ))
+        cm.setPrimaryClip(ClipData.newPlainText("NekoTune 反馈交流群", FEEDBACK_QQ))
         notify("群号已复制：$FEEDBACK_QQ")
     }
     var mfSubUrl by mutableStateOf(MfPluginStore.SUBSCRIPTION_URL); private set
@@ -424,7 +424,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
             lxConfig = lxStore.config()
             lxStore.activeScript()?.let { script ->
                 runCatching { lxHost.load(script) }.onFailure { e ->
-                    android.util.Log.w("NovaBeat", "LX 脚本初始化失败", e)
+                    android.util.Log.w("NekoTune", "LX 脚本初始化失败", e)
                 }
             }
             mfPlugins = mfStore.all()
@@ -943,7 +943,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     fun copyText(text: String) {
         if (text.isBlank()) { snack = "没有可复制的歌词"; return }
         val cm = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText("NovaBeat 歌词", text))
+        cm.setPrimaryClip(ClipData.newPlainText("NekoTune 歌词", text))
         snack = "歌词已复制到剪贴板"
     }
 
@@ -1902,7 +1902,7 @@ class NovaBeatViewModel(app: Application) : AndroidViewModel(app) {
     /** 分享歌曲：只发歌名、艺人与来源文案，不附带音源直链，避免扩散受版权保护的链接。 */
     fun shareTrack(track: Track) {
         val text = buildString {
-            append("我在 NovaBeat 听《${track.title}》")
+            append("我在 NekoTune 听《${track.title}》")
             if (track.artist.isNotBlank()) append(" — ${track.artist}")
             append("\n来自 ${track.source.label}")
         }

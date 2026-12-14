@@ -72,7 +72,7 @@ object AppLog {
 
     /** 导出文件名：软件名-版本号-设备型号-yyyyMMdd_HHmmss.log */
     fun exportName(): String =
-        "NovaBeat-${fileSafe(versionName)}-${deviceName()}-${stamp()}.log"
+        "NekoTune-${fileSafe(versionName)}-${deviceName()}-${stamp()}.log"
 
     fun init(app: Application) {
         synchronized(lock) {
@@ -90,7 +90,7 @@ object AppLog {
                 if (Build.VERSION.SDK_INT >= 28) p.longVersionCode else p.versionCode.toLong()
             }.getOrDefault(-1L)
             header = buildString {
-                appendLine("NovaBeat 全局调试日志")
+                appendLine("NekoTune 全局调试日志")
                 appendLine("导出时间：${now()}（${TimeZone.getDefault().id}）")
                 appendLine("会话 ID：$sessionId")
                 appendLine("应用版本：$ver (code=$vcode)  包名：${app.packageName}")
